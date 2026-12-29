@@ -177,11 +177,15 @@ class _HomePageState extends State<HomePage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(tab.icon, color: color),
-              const SizedBox(height: 2),
-              Text(
-                tab.label,
-                style: Theme.of(context).textTheme.labelSmall
-                    ?.copyWith(color: color),
+              const SizedBox(height: AppSpacing.xxs),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  tab.label,
+                  maxLines: 1,
+                  style: Theme.of(context).textTheme.labelSmall
+                      ?.copyWith(color: color),
+                ),
               ),
             ],
           ),

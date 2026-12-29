@@ -95,7 +95,12 @@ class _DashboardContent extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Movimientos recientes', style: theme.textTheme.titleMedium),
+              Expanded(
+                child: Text(
+                  'Movimientos recientes',
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,

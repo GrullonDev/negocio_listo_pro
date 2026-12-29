@@ -1,0 +1,6 @@
+# El backend es un paquete aparte: se analiza con `dart analyze` desde backend/.
+# Sin este archivo heredaría el `exclude` de la raíz y no se analizaría nada.
+linter:
+  rules:
+    prefer_single_quotes: true
+    always_use_package_imports: true

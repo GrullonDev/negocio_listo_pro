@@ -1,17 +1,23 @@
+# PostgreSQL de desarrollo local. Credenciales en backend/.env (no versionado):
+#   docker compose --env-file backend/.env up -d
+#   podman compose --env-file backend/.env up -d
+name: negocio_listo_pro
+
 services:
   postgres:
     image: postgres:16-alpine
     container_name: negociolisto-db
     ports:
-      - "5432:5432"
+      # Solo loopback: la base de desarrollo no se publica en la red.
+      - "127.0.0.1:${DATABASE_PORT:-5432}:5432"
     environment:
-      POSTGRES_USER: negociolisto
-      POSTGRES_PASSWORD: change_me_in_dev
-      POSTGRES_DB: negociolisto_dev
+      POSTGRES_USER: ${DATABASE_USER:-negociolisto}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?Defina DATABASE_PASSWORD en backend/.env}
+      POSTGRES_DB: ${DATABASE_NAME:-negociolisto_dev}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U negociolisto -d negociolisto_dev"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 5

@@ -1,116 +1,168 @@
-# NLP-004 — Aislamiento de datos por negocio (propuesta)
+# NLP-004 — Aislamiento de datos por negocio
 
-Estado: **pendiente de aprobación; no implementado** · Autor: Claude Code (autorrevisión) · 2026-12-29
+Estado: **arquitectura aprobada (una base Isar por negocio); 4 decisiones pendientes; sin implementar** · Autor: Claude Code (autorrevisión) · 2026-12-29
 
-Etiquetas: **[E]** comprobado ejecutando · **[C]** verificado leyendo el código.
+Etiquetas: **[E]** comprobado ejecutando · **[C]** verificado leyendo el código · **[P]** propuesta.
 
-> El repositorio es público y este documento describe fallos sin corregir. Haga
-> privado el repositorio antes de publicarlo, o no lo versione todavía.
+> Describe fallos sin corregir y el repositorio es público. No publicarlo sin decidirlo antes; hacer privado el repositorio no retira lo ya publicado.
 
-## 1. Situación actual
+## 1. Decisiones pendientes
+
+Sin respuestas asumidas.
+
+### D1. ¿Hay algún dispositivo con datos reales de un negocio?
+
+| Alternativa | Efecto en el plan |
+|---|---|
+| Sí | 004B se ensaya primero con una copia de esos datos; tamaño M → L |
+| No, confirmado | 004B se construye igual, con datos de prueba |
+| No se sabe | Se trata como “sí” |
+
+**Recomendación:** tratarlo como “sí” hasta revisar cada dispositivo. **Riesgo:** un “no” equivocado puede dejar datos fuera de la vista o sin copia.
+
+### D2. ¿Quién puede importar los datos anteriores sin dueño?
+
+| Alternativa | Riesgo |
+|---|---|
+| a) La cuenta que inicia sesión, confirmando y volviendo a escribir su contraseña | Las únicas cuentas actuales son las sembradas, con claves divulgadas: quien tenga el equipo podría quedarse con los datos |
+| b) Solo una persona autorizada, en una sesión guiada (usted elige el negocio) | Requiere intervención por dispositivo |
+| c) Nadie: solo exportar y consultar | No se pierde nada, pero hay que volver a capturar |
+
+**Recomendación:** b) si hay pocos dispositivos; a) si son muchos y no controlados, ofreciendo siempre “dejar para después”. **Efecto:** b) necesita menos interfaz; a) añade pantallas y pruebas de reclamo único; c) reduce 004B a S/M.
+
+### D3. ¿Cómo se identifica al usuario al iniciar sesión?
+
+Hoy el correo es único solo dentro de cada negocio y el login toma el primero que coincide [C][E].
+
+| Alternativa | Riesgo / coste |
+|---|---|
+| a) Correo único en toda la plataforma | Una persona con dos negocios necesita dos correos; la migración falla si ya hay duplicados (en la base de desarrollo hay 0 [E]) |
+| b) Pedir además un identificador de negocio | Un campo más y errores del usuario |
+| c) Un usuario con varios negocios y selector | El más flexible; cambia esquema, tokens y app (L) |
+
+**Recomendación:** a) ahora; c) más adelante si el producto lo pide. **Efecto:** a) añade un índice único sobre `lower(email)` a la migración 006 y responde 409 al registrar un correo repetido.
+
+### D4. ¿Se permite la copia de seguridad automática de Android sobre estos datos?
+
+Hoy está permitida por defecto [C].
+
+| Alternativa | Riesgo |
+|---|---|
+| a) Mantenerla | Datos de clientes y hashes débiles de contraseña pueden ir a la nube de Google del usuario |
+| b) Desactivarla | Como la sincronización no funciona, perder el teléfono es perder los datos |
+| c) Excluir solo credenciales y sesión | Al restaurar hay que volver a crear el acceso |
+
+**Recomendación:** a) sin cambios hasta que existan sincronización o exportación; revisar en NLP-005. No es un respaldo fiable (cuota de 25 MB por app, y no está probado aquí). **Efecto:** ninguno en a); un cambio pequeño de manifiesto en b) o c).
+
+## 2. Arquitectura final [P]
 
 ### App
-- Una sola base Isar para credenciales, sesión y datos de todos los negocios [C].
-- Ningún registro de finanzas, citas, clientes (con puntos) ni cupones guarda el negocio; las consultas no filtran [C]. Un segundo negocio ve y modifica lo del primero [E].
-- El código de cupón es único para todo el dispositivo [E].
-- Las operaciones de sincronización guardan `tenantId`, pero la cola no filtra por él [E]. Hoy el inicio de sesión es local y no se encola nada [C].
-- Los cursores sí se guardan por negocio; la descarga escribe registros sin dueño y usa un `tenantId` mutable que puede cambiar a mitad de la descarga [C].
-- `SessionContext` es un singleton mutable; los repositorios lo leen en cada llamada [C].
-- Al cerrar sesión se borra la sesión guardada y se destruye `HomePage` con sus BLoC, pero `SyncService` es singleton y no se detiene de forma ordenada; no se borran tokens de API [C].
-- Las credenciales demo se siembran siempre, incluso con `DEMO_SEED=false`; los datos demo se siembran por defecto y sin negocio [C].
-- `DEMO_RESET=true` **borra todos los datos de negocio del dispositivo** [C].
+- **Base del dispositivo** (la actual `default`): credenciales, sesión y diario de migración. Sus colecciones de negocio quedan en cuarentena.
+- **Base por negocio** `t_<sha del tenantId>`: movimientos, citas, clientes, cupones, cola, cursores y `TenantOwner`. Si el dueño no coincide, no se abre.
+- **`TenantSession`** (scope de GetIt): abre la base y crea datasources, repositorios, sincronización y BLoC con el `tenantId` fijo. No lee `SessionContext` en cada operación.
+- **Estados:** `sin sesión → abriendo → listo → cerrando`. Solo en `listo` se muestran datos. Si falla la apertura, pantalla de error; nunca otra base.
+- **Cambio y cierre:** dejar de aceptar operaciones, detener el temporizador, esperar las operaciones en curso, cerrar rutas y diálogos, cerrar BLoC, descartar el scope, cerrar la base, borrar tokens. Las referencias antiguas fallan porque su base está cerrada.
+- **Reinicio:** restaura la sesión guardada y repite la apertura.
+- El comportamiento de Isar al cerrar con operaciones en curso se confirma con una prueba antes de construir sobre él.
 
 ### Backend
-- El negocio sale del token y las consultas principales filtran por él: otro negocio no puede listar, leer ni modificar clientes, citas, puntos ni cupones por id, y un `tenant_id` enviado por el cliente se ignora [E].
-- Fallos confirmados [E]: citas y canjes aceptan un cliente ajeno; la clave de canje se busca sin filtrar y revela el cupón de otro negocio; la clave de un movimiento es su id global, así que la de B se descarta con respuesta 201.
-- `sync/changes` no obtiene el negocio y responde 500 [E]. Al arreglarlo debe usar el del token.
-- El login busca el correo en todos los negocios y toma el primero [C].
+- El negocio sale solo del token verificado. Esto **depende de NLP-015**: con el secreto de reserva se puede falsificar el token.
+- Claves foráneas compuestas `(id, tenant_id)`: la base rechaza referencias cruzadas aunque haya concurrencia.
+- Tabla `idempotency_keys (tenant_id, key, operation, request_hash, resource_id)`. Clave e inserción van en la misma transacción: misma clave y mismo contenido devuelve el resultado original; contenido distinto responde **409**; dos peticiones simultáneas producen un solo registro. El `id` del movimiento lo genera el servidor.
+- Se aplica a todas las escrituras donde la app ya envía clave: movimientos, citas, clientes, puntos, cupones y canjes.
+- Un id ajeno responde como uno inexistente (404).
+- **Sincronización:** `sync/changes` sigue sin funcionar (B04). No se habilita aquí; en NLP-006 deberá usar el negocio del token. No se activan el login remoto ni la sincronización.
 
-## 2. Alternativas para la app
+## 3. Orden y dependencias
 
-| Criterio | A: `tenantId` en cada registro | B: una base Isar por negocio | C: B más `tenantId` por registro |
+| Paso | Contenido | Depende de | Tamaño |
 |---|---|---|---|
-| Aislamiento | Depende de filtrar cada consulta | Estructural | Estructural y verificable |
-| Riesgo de fuga accidental | Alto: un filtro olvidado basta | Bajo | El más bajo |
-| Sin conexión | Igual | Igual | Igual |
-| Migración de datos existentes | Cambia esquema y requiere asignar dueño a todo | Puede dejar la base actual intacta | Como B |
-| Rendimiento | Índices compuestos; una base que crece | Bases pequeñas; abrir y cerrar al cambiar | Como B, registros algo mayores |
-| Sincronización | Filtrar cola, cursores y upserts | Cola y cursores separados solos | Como B |
-| Códigos de cupón por negocio | Rehacer índices únicos | Resuelto sin cambios | Resuelto |
-| Mantenimiento | Cada consulta nueva es un riesgo | Ciclo de vida de la base en un punto | Más código que B |
+| 0 | NLP-015 (secreto JWT) y NLP-018 (`DEMO_RESET`) | — | S |
+| 1 | **004C** backend | 002, 015, D3 | M |
+| 2 | **004A** base por negocio | 001; D4 | L |
+| 3 | **004B** datos anteriores | 004A, D1, D2 | M (L con datos reales) |
 
-**Recomendación: B**, con un registro de dueño dentro de cada base que se comprueba al abrirla. No se recomienda C por ahora: obliga a tocar todos los esquemas y consultas para una segunda barrera.
+- 004A y 004B se publican **juntas**; sin 004B los datos anteriores dejarían de verse.
+- Nada se publica a medias: una versión con aislamiento exige 004A, 004B y 004C completos.
+- Publicar además exige NLP-014 a 018. NLP-016 deja la app sin forma de entrar hasta NLP-003, así que **no hay release posible antes de NLP-003**.
+- R07, R13 y R14 quedan en NLP-004.
 
-## 3. Diseño propuesto
+## 4. Migración de PostgreSQL (004C)
 
-- **Base del dispositivo** (la actual `default`): credenciales, sesión y registro de migración.
-- **Base por negocio** (`t_<hash del tenantId>`): movimientos, citas, clientes, cupones, cola, cursores y un registro `propietario`. Si el propietario no coincide con la sesión, no se usa.
-- **Ámbito de sesión** (scope de GetIt): al autenticar se abre la base y se crean datasources, repositorios y sincronización con el `tenantId` fijado al construirlos. La interfaz no se muestra hasta que la base está abierta.
-- **Cierre de sesión**, en orden: detener el temporizador; esperar la sincronización en curso; cerrar rutas y diálogos; cerrar BLoC; descartar el ámbito; cerrar la base; borrar tokens.
-- **Sincronización**: cada instancia solo ve su cola y sus cursores; antes de enviar se comprueba que el token pertenece a ese negocio.
-- **Demo**: datos demo solo en las bases de los negocios demo. `DEMO_RESET` limitado a ellas.
-- El negocio inactivo no sincroniza hasta que vuelva a iniciar sesión.
+1. **Respaldo:** `pg_dump` fuera del repositorio y prueba de restauración en una base nueva.
+2. **Comprobación previa** (dentro de la propia migración): referencias cruzadas en citas, puntos, canjes y tokens; correos duplicados si D3 = a. Si hay alguna, aborta sin cambiar nada. No borra ni corrige.
+3. **`006_tenant_isolation.sql`**, sin editar 001–005: `UNIQUE (id, tenant_id)` en clientes, cupones y usuarios; claves foráneas compuestas; idempotencia de canjes por negocio; tabla `idempotency_keys`; índice de correo si D3 = a. Debe poder ejecutarse dos veces sin error.
+4. **Verificación:** conteos por tabla antes y después, restricciones presentes y `VALIDATE` implícito correcto.
+5. **Recuperación:** si falla, la transacción se revierte. Después de aplicada, se corrige con una migración nueva; nunca se restaura encima de la base existente (se restaura en otra y se apunta `.env` a ella).
 
-## 4. Migración y recuperación
+Las claves de movimientos anteriores (cuando la clave era el `id`) se reconocen dentro del mismo negocio para no duplicar al reintentar.
 
-Principio: **los datos actuales no tienen dueño demostrable.** No se asignan, borran ni sobrescriben solos.
+**Ensayo [E]:** un borrador de las restricciones se ejecutó sobre una base desechable: con una fila cruzada abortó y la conservó; con datos limpios se aplicó; después rechazó una cita cruzada. La base de desarrollo tiene 0 referencias cruzadas y 0 correos repetidos.
 
-1. Antes de abrir nada nuevo, copiar la base actual (`copyToFile`) y guardar conteos por colección. Si la copia o la verificación fallan, no continuar.
-2. La base actual queda como base del dispositivo. Sus colecciones de negocio pasan a **cuarentena**: la app no las muestra ni las modifica.
-3. Los registros demo (ids `demo-*`) se identifican y no se ofrecen para importar.
-4. Si quedan datos reales, mostrar “Datos anteriores sin negocio asignado” con conteos. El usuario puede importarlos en su negocio, dejarlo para después o exportarlos.
-5. Importar **copia**, nunca mueve; requiere volver a escribir la contraseña; queda registrado y solo un negocio puede reclamarlos.
-6. La importación es reanudable: cada registro tiene clave estable y se verifica por conteos antes de marcarla como completa.
-7. Los originales y la copia se conservan hasta que usted autorice otra cosa.
+## 5. Migración local (004B)
 
-Recuperación: borrar solo la base de negocio recién importada y repetir desde los originales. Una versión anterior de la app sigue leyendo la base antigua, pero **no verá** lo creado después de la actualización.
+Principio: los datos actuales no tienen dueño demostrable.
 
-## 5. Backend
+1. **Inspección:** contar por colección, separar registros demo (`demo-*`) y comprobar espacio libre.
+2. **Respaldo:** `copyToFile`; abrir la copia y comparar conteos. Sin copia verificada no se continúa.
+3. **Cuarentena:** la base original no se modifica ni se borra; la app no muestra sus datos de negocio.
+4. **Decisión explícita** (D2): importar en un negocio concreto, o dejar para después. Nunca automático.
+5. **Copia idempotente** por identificador estable. Si ya existe con contenido distinto, o hay un código de cupón repetido, se informa y **no se sobrescribe**.
+6. **Verificación:** conteos, identificadores únicos, sumas de importes y puntos, y dueño de la base. Los modelos locales no tienen referencias entre colecciones.
+7. **Diario:** `inspeccionado → respaldado → copiando → verificado → completado`. Una interrupción se reanuda; no se marca completo sin verificar.
+8. **Recuperación:** descartar solo lo copiado en esa importación y repetir. Originales y copia se conservan hasta autorización.
 
-- El negocio sale **solo** del token verificado. Ninguna ruta lee `tenant_id` del cuerpo ni de la URL (salvo el panel de plataforma, que exige `super_admin`).
-- **Servicio**: antes de insertar, comprobar que `customer_id` y `coupon_id` pertenecen al negocio, en la misma sentencia o transacción.
-- **Base (migración 006)**: `UNIQUE (id, tenant_id)` en `customers`, `coupons` y `users`; claves foráneas compuestas desde `bookings`, `loyalty_events`, `coupon_redemptions` y `refresh_tokens`.
-- **Idempotencia**: `UNIQUE (tenant_id, idempotency_key)`; los movimientos usan una columna propia en lugar del id.
-- **Datos existentes**: la migración primero cuenta las filas que violan las reglas y se detiene si hay alguna. No borra ni corrige.
-- **Errores**: un id ajeno responde igual que uno inexistente (404), sin revelar datos.
-- Más adelante (NLP-005): usuario de base sin superusuario; con él se podría añadir Row-Level Security.
+Una versión anterior de la app lee la base original, pero no verá lo creado después.
 
-## 6. Criterios de aceptación
+## 6. Criterios de seguridad
 
-| # | Escenario | Verificación |
+1. B no lista, lee, cuenta ni modifica nada de A, en la app ni en la API.
+2. No se muestra ningún dato antes de abrir la base correcta.
+3. Tras cerrar sesión no quedan pantallas, BLoC, consultas ni temporizadores del negocio anterior.
+4. Una referencia anterior a la base de A no puede leer ni escribir.
+5. La cola y los cursores de A solo se procesan con la sesión de A.
+6. El backend obtiene el negocio solo de un token firmado con un secreto obligatorio.
+7. La base rechaza cualquier referencia entre negocios.
+8. Las claves de idempotencia no se comparten ni revelan datos entre negocios; contenido distinto da 409.
+9. Ningún registro anterior se asigna, borra o sobrescribe sin confirmación.
+10. Una migración fallida o interrumpida no pierde datos.
+11. Análisis sin hallazgos y ninguna prueba de aislamiento omitida.
+
+## 7. Pruebas de regresión
+
+Todas usan bases desechables.
+
+| Área | Pruebas | Parte |
 |---|---|---|
-| 1 | A crea datos sin conexión | Quedan en la base de A |
-| 2 | B inicia sesión en el mismo dispositivo | Abre su propia base |
-| 3 | B no accede a datos de A | Listas, totales, cupones y puntos en cero; ids de A no existen para B |
-| 4 | Volver a A | Recupera exactamente sus datos |
-| 5 | Operaciones pendientes | Siguen en la cola de A; B no las envía |
-| 6 | Sincronización fallida | No expone ni mueve registros de otro negocio |
-| 7 | Cerrar sesión | No queda pantalla, diálogo, BLoC ni consulta con datos anteriores |
-| 8 | Referencias cruzadas de cliente | El backend responde 404 y la base las rechaza |
-| 9 | Peticiones cruzadas | 404/401; claves de idempotencia independientes |
-| 10 | Reiniciar la app | Restaura el negocio correcto |
-| 11 | Migración | Conteos originales intactos; nada asignado sin confirmación; interrupción recuperable |
+| Citas y canjes con cliente ajeno (base y API) | Activar las 3 omitidas | 004C |
+| Claves repetidas entre negocios (canje y movimiento) | Activar las 2 omitidas | 004C |
+| Acceso cruzado a clientes, citas, puntos y cupones | Ya activas; se mantienen | 004C |
+| Misma clave: repetida, contenido distinto, simultánea | Nuevas | 004C |
+| Canjes simultáneos no superan el máximo | Nueva | 004C |
+| Migración 006: aborta con datos cruzados, conserva filas, repetible | Nuevas | 004C |
+| Registros, puntos, códigos de cupón y cola separados | Activar las 4 omitidas | 004A |
+| Cambio de sesión, cierre, reinicio, referencias antiguas | Nuevas | 004A |
+| Operación en curso durante un cambio de sesión | Nueva | 004A |
+| Cursores y sincronización fallida por negocio | Nuevas | 004A |
+| Respaldo, cuarentena, importación, interrupción en cada paso, repetición, conflictos | Nuevas | 004B |
 
-Además: análisis sin hallazgos y todas las pruebas de aislamiento sin omitir.
+Las pruebas omitidas de otras tareas siguen omitidas. Ninguna se elimina ni se debilita; las de app conservan sus aserciones aunque cambie cómo se construyen los repositorios.
 
-Ya existen pruebas del comportamiento actual en `test/features/tenant_isolation/` y en `backend/test/integration/api_test.dart`. Las omitidas deben pasar a activas. Los escenarios 6, 7 y 11 necesitan la arquitectura nueva y se escribirán con ella.
+## 8. Archivos previstos [P]
 
-## 7. Dependencias, tamaño y orden
+**004C** (`backend/`)
+- Nuevos: `migrations/006_tenant_isolation.sql`, `lib/src/common/idempotency.dart`.
+- Cambian: `lib/src/{bookings,coupons,customers,transactions}/*_service.dart`; `lib/src/auth/auth_service.dart` (según D3); las rutas de escritura de `routes/api/v1/`; `test/integration/{api_test,database_test}.dart` (incluida la lista de migraciones esperadas); `README.md`.
 
-| Parte | Contenido | Tamaño |
-|---|---|---|
-| 004a | Ámbito de sesión y base por negocio | L |
-| 004b | Copia, cuarentena e importación de datos anteriores | M |
-| 004c | Backend: migración 006, servicios e idempotencia | M |
+**004A** (`lib/`, `test/`)
+- Nuevos: `core/tenancy/{tenant_database,tenant_session,tenant_owner_model}.dart` (y su `.g.dart`), pruebas en `test/core/tenancy/`.
+- Cambian: `core/di/injection_container.dart`, `app/app.dart`, `core/session/session_context.dart`, los 4 `*_repository_impl.dart`, `core/sync/{sync_repository,sync_service,pull_sync_service}.dart`, `core/sync/presentation/sync_bloc.dart`, `features/auth/presentation/pages/home_page.dart`, `core/demo/demo_seeder.dart`, `test/features/tenant_isolation/`.
 
-- Depende de NLP-001 (completada) y NLP-002 (para 004c). 004c es independiente de la app.
-- Orden propuesto: 004c, 004a, 004b. **004a no debe publicarse sin 004b**, o los datos anteriores dejarían de verse.
-- R07, R13 y R14 pasan de NLP-005/006 a NLP-004.
-- NLP-003 deberá unir los ids locales (`tenant-test`, `tenant-demo`) con los UUID del servidor.
+**004B**
+- Nuevos: `core/migration/{legacy_inspector,legacy_backup,legacy_importer,migration_journal}.dart` (y su `.g.dart`), pantalla en `features/legacy_data/`, sus pruebas.
+- Cambian: `core/di/injection_container.dart`, `app/app.dart`.
 
-## 8. Decisiones que necesito
+## 9. Ramas sugeridas (las crea Jorge)
 
-1. ¿Hay algún dispositivo con datos reales? Define cuánto probar la importación.
-2. ¿Quién puede reclamar los datos anteriores? Hoy solo existen las cuentas sembradas, así que cualquier dato real se registró con una de ellas.
-3. ¿Correo único en toda la plataforma, o el login pide además el negocio? Se recomienda único.
-4. ¿Permitir la copia de seguridad automática de Android sobre estas bases? Hoy está permitida por defecto [C].
+- `feature/nlp-004c-backend-tenant-isolation`, desde el HEAD actual, que ya contiene NLP-001 y NLP-002.
+- `feature/nlp-004ab-tenant-database`, después de integrar 004C.

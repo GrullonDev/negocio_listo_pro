@@ -111,7 +111,7 @@ Complejidad: S, M, L, XL. Salvo que se indique otra cosa, las tareas están **pe
 | NLP-001 ✅ | Como desarrollador, quiero que el proyecto compile | Isar, `material_ui`, análisis separado | Completado (§9) | — | P0 | S |
 | NLP-002 | Como equipo, quiero probar el backend | PostgreSQL local, migrador, pruebas de API | Implementado, pendiente de revisión (§10) | — | P0 | M |
 | NLP-003 | Como dueño, quiero entrar con mi cuenta real | Login remoto, sesión offline, refresh, `INTERNET` (B01, B03, B12, B16) | Un negocio creado en el panel entra, también sin red después | 002 | P0 | L |
-| NLP-004 | Como negocio, quiero que mis datos sean solo míos | `tenantId` en Isar y cola, migración sin pérdida (R01, B11) | Dos negocios en un equipo no se mezclan | 001 | P0 | L |
+| NLP-004 | Como negocio, quiero que mis datos sean solo míos | Una base Isar por negocio y restricciones en el backend (R01, R07, R13, R14, B11); ver `NLP-004_PROPUESTA.md` | Dos negocios no se mezclan | 001, 002 | P0 | L |
 | NLP-005 | Como sistema, quiero acceso seguro | Sin valores por defecto ni demo en release, hash fuerte, suspensión, correo, roles, relaciones por negocio (R02–R09) | Pruebas de acceso denegado pasan | 003 | P0 | L |
 | NLP-006 | Como dueño, quiero sincronizar sin duplicados | IDs del cliente, idempotencia, contratos, cola atómica (B02, B04–B10, B13) | Crear sin red y reconectar deja un solo registro | 002–004 | P0 | XL |
 | NLP-007 | Como dueño, quiero ver el estado de sincronización | Indicador y reintento | Ningún fallo queda oculto | 006 | P1 | M |
@@ -121,6 +121,11 @@ Complejidad: S, M, L, XL. Salvo que se indique otra cosa, las tareas están **pe
 | NLP-011 | Como equipo, quiero documentación fiel | AGENTS.md, README, guion | Sin contradicciones con el código | 006 | P2 | S |
 | NLP-012 | Como usuario, quiero leer y tocar todo en pantallas angostas | Altura visible de botones de cupones, `Expanded` en lealtad, tokens de espaciado, montos juntos, textos truncados, decidir el límite de 130 % | Sin desbordes ni texto esencial cortado a 320 y 360 dp, con pruebas | 001 | P1 | M |
 | NLP-013 | Como equipo, quiero compilaciones reproducibles | Versionar `pubspec.lock` de app y backend; `--enforce-lockfile` en CI (§11) | Un clon nuevo resuelve las mismas versiones | Autorización | P1 | S |
+| NLP-014 | Como operador, quiero un administrador sin credenciales por defecto | Sin valores en el código; alta explícita; cambiar la clave de cualquier instalación existente | El servidor no crea administradores sin configuración; ninguna instalación usa la clave publicada | 002 | P0 | S |
+| NLP-015 | Como sistema, quiero que nadie pueda falsificar sesiones | Secreto JWT obligatorio y largo, sin valor de reserva; rotarlo donde se usó | Sin secreto válido el backend no arranca | 002 | P0 | S |
+| NLP-016 | Como negocio, no quiero cuentas demo en mi app | Sin alta automática de cuentas; nunca en release | Una compilación release no tiene cuentas sembradas | 003 para publicar | P0 | S |
+| NLP-017 | Como negocio, no quiero datos inventados | Datos demo desactivados por defecto, solo en negocio demo, nunca en release | Una instalación limpia empieza vacía | 004A | P0 | S |
+| NLP-018 | Como negocio, no quiero perder datos por una opción de compilación | Quitar el borrado de `DEMO_RESET` o limitarlo a la base demo; nunca en release | Ninguna configuración borra datos de un negocio real | — | P0 | S |
 
 ### Sprint 2 — Catálogo, POS y dashboard
 
@@ -232,3 +237,19 @@ Las pruebas omitidas cubren B04, B23, R04, R05, R07, R11, R13 y R14.
 - No hay CI en el repositorio.
 
 **[P] NLP-013:** quitar la regla, versionar ambos archivos, usar `--enforce-lockfile` en CI y fijar Flutter 3.50.0 (`.fvmrc`). No se ha cambiado nada sin autorización.
+
+## 12. Divulgación y corrección de hallazgos de seguridad
+
+El repositorio es público y ya contiene, en su historial, valores por defecto y descripciones de vulnerabilidades. **Se consideran divulgados**: hacer privado el repositorio o reescribir el historial no retira las copias ya hechas. La corrección es cambiar el comportamiento y las credenciales.
+
+| Hallazgo | Corrección | Tarea |
+|---|---|---|
+| Administrador de plataforma por defecto | Quitarlo del código; cambiar la clave en la aplicación o API (editar `.env` no actualiza una cuenta existente) | NLP-014 |
+| Secreto JWT de reserva (firma sesiones de negocio y de plataforma) | Exigirlo al arrancar y rotarlo | NLP-015 |
+| Cuentas demo automáticas | No crearlas en release | NLP-016 |
+| Datos demo automáticos | Desactivados por defecto | NLP-017 |
+| `DEMO_RESET` borra datos de negocio | Eliminar o limitar | NLP-018 |
+
+Regla para producción y release: nunca se activan en silencio credenciales demo, borrados ni secretos de reserva; ante una configuración ausente, el sistema falla con un mensaje claro.
+
+No se sabe si existe alguna instalación desplegada con estos valores. Si la hay, rotar de inmediato.

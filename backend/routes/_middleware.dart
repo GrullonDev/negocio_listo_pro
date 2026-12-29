@@ -13,12 +13,23 @@ import 'package:backend/src/platform/platform_auth_service.dart';
 import 'package:backend/src/platform/platform_service.dart';
 import 'package:backend/src/transactions/transaction_service.dart';
 
-bool _initialized = false;
+Future<void>? _initialization;
+bool _envLoaded = false;
 
-Future<void> _ensureInitialized() async {
-  if (_initialized) return;
-  _initialized = true;
-  Env.load();
+/// Comparte una sola inicialización entre peticiones simultáneas y la
+/// reintenta en la siguiente petición si falla (p. ej. base aún apagada).
+Future<void> _ensureInitialized() {
+  return _initialization ??= _initialize().onError((Object error, stack) {
+    _initialization = null;
+    Error.throwWithStackTrace(error, stack);
+  });
+}
+
+Future<void> _initialize() async {
+  if (!_envLoaded) {
+    Env.load();
+    _envLoaded = true;
+  }
   await Database.init();
   await const BootstrapService().run();
 }

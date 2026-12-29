@@ -1,0 +1,506 @@
+import 'dart:io';
+
+import 'package:postgres/postgres.dart';
+import 'package:test/test.dart';
+
+import 'package:backend/src/database/migrator.dart';
+
+import 'support/test_database.dart';
+import 'support/test_server.dart';
+
+void main() {
+  late TestDatabase database;
+  late TestServer server;
+  late Map<String, String> environment;
+  final jwtSecret = randomSecret();
+  final adminPassword = randomSecret();
+  final ownerPassword = randomSecret();
+
+  setUpAll(() async {
+    await buildServer();
+    database = TestDatabase.reserve();
+    await database.create();
+    final connection = await database.connect();
+    await Migrator(
+      directory: Directory('migrations'),
+      includeDemoData: true,
+    ).run(connection);
+    await connection.close();
+    environment = {
+      ...database.environment,
+      'JWT_SECRET': jwtSecret,
+      'SUPER_ADMIN_PASSWORD': adminPassword,
+    };
+    server = await TestServer.start(environment);
+  });
+
+  tearDownAll(() async {
+    await server.stop();
+    await database.drop();
+  });
+
+  var sequence = 0;
+  Future<Map<String, dynamic>> register({String? email}) async {
+    final response = await server.request(
+      'POST',
+      '/api/v1/auth/register-business',
+      body: {
+        'business_name': 'Negocio de prueba',
+        'currency_code': 'GTQ',
+        'owner_name': 'Dueño',
+        'email': email ?? 'owner${sequence++}@example.test',
+        'password': ownerPassword,
+      },
+    );
+    expect(response.status, 201, reason: response.body);
+    return response.data;
+  }
+
+  Map<String, Object> sale({Object amount = 25, String type = 'income'}) => {
+        'description': 'Venta',
+        'amount': amount,
+        'type': type,
+        'occurred_at': DateTime.now().toUtc().toIso8601String(),
+      };
+
+  group('disponibilidad', () {
+    test('GET /health responde ok', () async {
+      final response = await server.request('GET', '/health');
+      expect(response.status, 200);
+      expect(response.data['status'], 'ok');
+    });
+
+    test('ruta inexistente responde 404', () async {
+      expect((await server.request('GET', '/no-existe')).status, 404);
+    });
+
+    test('solo escucha en loopback', () async {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+      );
+      final addresses = interfaces.expand((i) => i.addresses);
+      expect(addresses, isNotEmpty, reason: 'sin interfaz de red que probar');
+      for (final address in addresses) {
+        await expectLater(
+          Socket.connect(
+            address,
+            server.port,
+            timeout: const Duration(seconds: 2),
+          ),
+          throwsA(isA<SocketException>()),
+          reason: address.address,
+        );
+      }
+    });
+  });
+
+  group('sesión y datos básicos', () {
+    test('registro, login y /me', () async {
+      final created = await register(email: 'flujo@example.test');
+      final login = await server.request(
+        'POST',
+        '/api/v1/auth/login',
+        body: {'email': 'flujo@example.test', 'password': ownerPassword},
+      );
+      expect(login.status, 200);
+      final me = await server.request(
+        'GET',
+        '/api/v1/auth/me',
+        token: login.data['access_token'] as String,
+      );
+      expect(me.status, 200);
+      expect(me.body, contains((created['tenant'] as Map)['id'] as String));
+    });
+
+    test('la cuenta demo de la migración puede entrar', () async {
+      final login = await server.request(
+        'POST',
+        '/api/v1/auth/login',
+        body: {'email': 'demo@negociolisto.pro', 'password': 'demo1234'},
+      );
+      expect(login.status, 200, reason: login.body);
+    });
+
+    test('un negocio no ve los movimientos de otro', () async {
+      final a = (await register())['access_token'] as String;
+      final b = (await register())['access_token'] as String;
+      final created = await server.request(
+        'POST',
+        '/api/v1/transactions',
+        token: a,
+        body: sale(),
+      );
+      expect(created.status, 201, reason: created.body);
+      final listA =
+          await server.request('GET', '/api/v1/transactions', token: a);
+      final listB =
+          await server.request('GET', '/api/v1/transactions', token: b);
+      expect(listA.json['data'], hasLength(1));
+      expect(listB.json['data'], isEmpty);
+    });
+  });
+
+  group('peticiones inválidas', () {
+    test('método no permitido', () async {
+      expect(
+        (await server.request('GET', '/api/v1/auth/login')).status,
+        405,
+      );
+    });
+
+    for (final entry in {
+      'cuerpo vacío': '',
+      'JSON mal formado': '{"email":',
+      'JSON que no es objeto': '[1]',
+      'falta un campo': '{"email":"a@example.test"}',
+    }.entries) {
+      test('${entry.key} responde 400', () async {
+        final response = await server.request(
+          'POST',
+          '/api/v1/auth/login',
+          rawBody: entry.value,
+        );
+        expect(response.status, 400, reason: response.body);
+        expect(response.json['ok'], isFalse);
+      });
+    }
+  });
+
+  group('acceso no autorizado', () {
+    test('sin token o con token inválido', () async {
+      for (final token in [null, 'no-es-un-jwt']) {
+        final response = await server.request(
+          'GET',
+          '/api/v1/transactions',
+          token: token,
+        );
+        expect(response.status, 401);
+      }
+    });
+
+    test('credenciales erróneas', () async {
+      final response = await server.request(
+        'POST',
+        '/api/v1/auth/login',
+        body: {'email': 'demo@negociolisto.pro', 'password': 'incorrecta'},
+      );
+      expect(response.status, 401);
+    });
+
+    test('el token de refresco no sirve como acceso', () async {
+      final refresh = (await register())['refresh_token'] as String;
+      final response = await server.request(
+        'GET',
+        '/api/v1/transactions',
+        token: refresh,
+      );
+      expect(response.status, 401);
+    });
+
+    test('un token de negocio no entra al panel de plataforma', () async {
+      final token = (await register())['access_token'] as String;
+      final response = await server.request(
+        'GET',
+        '/api/v1/platform/me',
+        token: token,
+      );
+      expect(response.status, 401);
+    });
+  });
+
+  test('los secretos no aparecen en los registros', () async {
+    await register();
+    expect(server.logs.toString(), contains('/api/v1/auth/register-business'));
+    for (final secret in [
+      database.password,
+      jwtSecret,
+      adminPassword,
+      ownerPassword,
+    ]) {
+      expect(server.logs.toString().contains(secret), isFalse);
+    }
+  });
+
+  group('arranque', () {
+    test('el entorno real tiene prioridad sobre .env', () async {
+      final other = await TestServer.start(
+        environment,
+        dotEnv: 'DATABASE_NAME=base_que_no_existe\n',
+      );
+      addTearDown(other.stop);
+      expect((await other.request('GET', '/health')).status, 200);
+    });
+
+    test('se recupera si la base no estaba lista al arrancar', () async {
+      final late = TestDatabase.reserve();
+      final other = await TestServer.start({
+        ...environment,
+        ...late.environment,
+        'BOOTSTRAP_SUPER_ADMIN': 'false',
+      });
+      addTearDown(late.drop);
+      addTearDown(other.stop);
+      expect((await other.request('GET', '/health')).status, 500);
+      await late.create();
+      final connection = await late.connect();
+      await Migrator(directory: Directory('migrations')).run(connection);
+      await connection.close();
+      expect((await other.request('GET', '/health')).status, 200);
+      // /health no consulta la base: hace falta una petición que sí lo haga.
+      final login = await other.request(
+        'POST',
+        '/api/v1/auth/login',
+        body: {'email': 'nadie@example.test', 'password': 'x'},
+      );
+      expect(login.status, 401, reason: login.body);
+    });
+  });
+
+  group('aislamiento entre negocios', () {
+    late String a;
+    late String b;
+    late String customerOfA;
+    late String bookingOfA;
+    const couponOfA = 'SOLO-A';
+
+    Map<String, Object> booking({String? customerId}) => {
+          'client_name': 'Cliente',
+          'service': 'Servicio',
+          'start_at': DateTime.now().toUtc().toIso8601String(),
+          if (customerId != null) 'customer_id': customerId,
+        };
+
+    Map<String, Object> coupon(String code) => {
+          'code': code,
+          'discount_type': 'percentage',
+          'value': 10,
+          'max_uses': 5,
+          'expiration_date': DateTime.now()
+              .add(const Duration(days: 1))
+              .toUtc()
+              .toIso8601String(),
+        };
+
+    Future<ApiResponse> post(String token, String path, Object body) =>
+        server.request('POST', path, token: token, body: body);
+
+    Future<List<dynamic>> list(String token, String path) async =>
+        (await server.request('GET', path, token: token)).json['data']
+            as List<dynamic>;
+
+    setUpAll(() async {
+      a = (await register())['access_token'] as String;
+      b = (await register())['access_token'] as String;
+      final customer =
+          await post(a, '/api/v1/customers', {'name': 'Cliente de A'});
+      customerOfA = customer.data['id'] as String;
+      final created = await post(a, '/api/v1/bookings', booking());
+      bookingOfA = created.data['id'] as String;
+      expect(
+        (await post(a, '/api/v1/coupons', coupon(couponOfA))).status,
+        201,
+      );
+    });
+
+    test('B no lista clientes, citas ni cupones de A', () async {
+      for (final path in [
+        '/api/v1/customers',
+        '/api/v1/bookings',
+        '/api/v1/coupons',
+      ]) {
+        expect(await list(a, path), isNotEmpty, reason: path);
+        expect(await list(b, path), isEmpty, reason: path);
+      }
+    });
+
+    test('B no puede leer ni modificar registros de A por su id', () async {
+      final read = await server.request(
+        'GET',
+        '/api/v1/customers/$customerOfA',
+        token: b,
+      );
+      final points = await post(
+        b,
+        '/api/v1/customers/$customerOfA/points',
+        {'points': 50, 'reason': 'x'},
+      );
+      final status = await server.request(
+        'PATCH',
+        '/api/v1/bookings/$bookingOfA',
+        token: b,
+        body: {'status': 'cancelled'},
+      );
+      final redeem = await post(b, '/api/v1/coupons/redeem', {
+        'code': couponOfA,
+        'idempotency_key': 'b-${randomSecret()}',
+      });
+      expect(
+        [read.status, points.status, status.status, redeem.status],
+        [404, 404, 404, 404],
+      );
+    });
+
+    test('el tenant_id enviado por el cliente se ignora', () async {
+      final victim = (await register());
+      final attacker = (await register())['access_token'] as String;
+      final victimId = (victim['tenant'] as Map)['id'] as String;
+      final created = await post(attacker, '/api/v1/transactions', {
+        ...sale(),
+        'tenant_id': victimId,
+      });
+      expect(created.status, 201, reason: created.body);
+      expect(
+        await list(victim['access_token'] as String, '/api/v1/transactions'),
+        isEmpty,
+      );
+    });
+
+    test(
+      'una cita no acepta el cliente de otro negocio',
+      () async {
+        final response = await post(
+          b,
+          '/api/v1/bookings',
+          booking(customerId: customerOfA),
+        );
+        expect(response.status, anyOf(400, 404), reason: response.body);
+      },
+      skip: 'Defecto conocido (R07): hoy responde 201. NLP-004/005.',
+    );
+
+    test(
+      'un canje no acepta el cliente de otro negocio',
+      () async {
+        await post(b, '/api/v1/coupons', coupon('DE-B'));
+        final response = await post(b, '/api/v1/coupons/redeem', {
+          'code': 'DE-B',
+          'idempotency_key': 'b-${randomSecret()}',
+          'customer_id': customerOfA,
+        });
+        expect(response.status, anyOf(400, 404), reason: response.body);
+      },
+      skip: 'Defecto conocido (R07): hoy responde 200. NLP-004/005.',
+    );
+
+    test(
+      'la clave de canje de A no revela nada a B',
+      () async {
+        final key = 'k-${randomSecret()}';
+        final first = await post(a, '/api/v1/coupons/redeem', {
+          'code': couponOfA,
+          'idempotency_key': key,
+        });
+        expect(first.status, 200, reason: first.body);
+        final response = await post(b, '/api/v1/coupons/redeem', {
+          'code': couponOfA,
+          'idempotency_key': key,
+        });
+        expect(response.status, 404, reason: 'respondió ${response.status}');
+      },
+      skip: 'Defecto conocido (R13): la clave se busca sin filtrar por '
+          'negocio y devuelve el cupón ajeno. NLP-004.',
+    );
+
+    test(
+      'la clave de un movimiento de A no descarta el de B',
+      () async {
+        final key = '11111111-2222-4333-8444-555555555555';
+        final body = {...sale(), 'idempotency_key': key};
+        expect((await post(a, '/api/v1/transactions', body)).status, 201);
+        final before = (await list(b, '/api/v1/transactions')).length;
+        await post(b, '/api/v1/transactions', body);
+        expect(await list(b, '/api/v1/transactions'), hasLength(before + 1));
+      },
+      skip: 'Defecto conocido (R14): la clave es el id global; el movimiento '
+          'de B se pierde con respuesta 201. NLP-004/006.',
+    );
+  });
+
+  group('defectos conocidos', () {
+    test(
+      'tipo de movimiento inválido responde 400',
+      () async {
+        final token = (await register())['access_token'] as String;
+        final response = await server.request(
+          'POST',
+          '/api/v1/transactions',
+          token: token,
+          body: sale(type: 'otro'),
+        );
+        expect(response.status, 400);
+      },
+      skip: 'Hoy responde 500: la ruta no valida antes de la base.',
+    );
+
+    test(
+      'un monto negativo se rechaza',
+      () async {
+        final token = (await register())['access_token'] as String;
+        final response = await server.request(
+          'POST',
+          '/api/v1/transactions',
+          token: token,
+          body: sale(amount: -25),
+        );
+        expect(response.status, 400);
+      },
+      skip: 'Defecto conocido (R11): hoy se acepta. NLP-009.',
+    );
+
+    test(
+      'un correo ya registrado responde 409',
+      () async {
+        await register(email: 'repetido@example.test');
+        final second = await server.request(
+          'POST',
+          '/api/v1/auth/register-business',
+          body: {
+            'business_name': 'Otro',
+            'owner_name': 'Otro',
+            'email': 'repetido@example.test',
+            'password': ownerPassword,
+          },
+        );
+        expect(second.status, 409);
+      },
+      skip: 'Defecto conocido (R05): el correo solo es único por negocio.',
+    );
+
+    test(
+      'un negocio suspendido no puede entrar',
+      () async {
+        final created = await register(email: 'suspendido@example.test');
+        final connection = await database.connect();
+        await connection.execute(
+          Sql.named("UPDATE tenants SET status = 'suspended' WHERE id = @id"),
+          parameters: {'id': (created['tenant'] as Map)['id']},
+        );
+        await connection.close();
+        final login = await server.request(
+          'POST',
+          '/api/v1/auth/login',
+          body: {
+            'email': 'suspendido@example.test',
+            'password': ownerPassword,
+          },
+        );
+        expect(login.status, isNot(200));
+      },
+      skip: 'Defecto conocido (R04). NLP-005.',
+    );
+
+    test(
+      'la descarga de sincronización responde 200',
+      () async {
+        final token = (await register())['access_token'] as String;
+        final response = await server.request(
+          'GET',
+          '/api/v1/sync/changes?entity_type=transaction',
+          token: token,
+        );
+        expect(response.status, 200, reason: response.body);
+      },
+      skip: 'Defecto conocido (B04). NLP-006.',
+    );
+  });
+}

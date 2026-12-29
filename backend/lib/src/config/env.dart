@@ -8,11 +8,13 @@ class Env {
   static late final DotEnv _dotenv;
 
   static void load() {
-    _dotenv = DotEnv(includePlatformEnvironment: true);
+    _dotenv = DotEnv();
     final envFile = File('.env');
     if (envFile.existsSync()) {
       _dotenv.load(['.env']);
     }
+    // Las variables reales del entorno tienen prioridad sobre `.env`.
+    _dotenv.addAll(Platform.environment);
   }
 
   static String get databaseHost => _dotenv['DATABASE_HOST'] ?? 'localhost';

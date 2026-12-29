@@ -31,7 +31,12 @@ class Database {
       ),
     );
     // Verify connectivity.
-    await _pool!.execute('SELECT 1');
+    try {
+      await _pool!.execute('SELECT 1');
+    } catch (_) {
+      await close();
+      rethrow;
+    }
   }
 
   static Future<void> close() async {

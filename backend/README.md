@@ -50,3 +50,29 @@ backend/
 | GET/POST | /api/v1/coupons | Sí | Listar/crear cupones |
 | POST | /api/v1/coupons/redeem | Sí | Canjear cupón |
 | GET | /api/v1/sync/changes | Sí | Pull sync con cursor (entity_type, since, limit) |
+
+## Arranque local
+
+Ver [docs/DEVELOPMENT_SETUP.md](../docs/DEVELOPMENT_SETUP.md). El servidor
+escucha solo en loopback; un despliegue en contenedor necesita
+`BACKEND_HOST=0.0.0.0`.
+
+## Pruebas de integración
+
+Con PostgreSQL en marcha, desde `backend/`: `dart test`.
+
+**El backend no pasa todas las pruebas.** Estas 10 están omitidas porque
+describen defectos confirmados; `dart test --run-skipped` las ejecuta y fallan:
+
+| Prueba | Comportamiento actual | Tarea |
+|---|---|---|
+| Cita con cliente de otro negocio (base de datos) | Se guarda | NLP-004 |
+| Cita con cliente de otro negocio (API) | 201 | NLP-004 |
+| Canje con cliente de otro negocio | 200 | NLP-004 |
+| Clave de canje reutilizada por otro negocio | 200, revela el cupón ajeno | NLP-004 |
+| Clave de movimiento repetida entre negocios | 201, el dato se pierde | NLP-004 |
+| Negocio suspendido inicia sesión | 200 | NLP-005 |
+| Correo ya registrado | 201 | NLP-005 |
+| Monto negativo | 201 | NLP-009 |
+| Tipo de movimiento inválido | 500 | NLP-010 |
+| Descarga de sincronización | 500 | NLP-006 |

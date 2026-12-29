@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:negocio_listo_pro/core/branding/brand_config.dart';
@@ -159,7 +159,7 @@ class _CouponsScreenState extends State<_CouponsScreen> {
                     'Validar y Canjear en Caja',
                     style: theme.textTheme.titleMedium,
                   ),
-                  const SizedBox(height: AppSpacing.xxs),
+                  const SizedBox(height: 2),
                   Text(
                     'Ingresa el código del cupón del cliente',
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -195,10 +195,7 @@ class _CouponsScreenState extends State<_CouponsScreen> {
                       ),
                       const SizedBox(width: AppSpacing.sm),
                       FilledButton(
-                        // The theme's full-width minimumSize breaks inside a Row.
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(0, 48),
-                        ),
+                        style: FilledButton.styleFrom(minimumSize: Size.zero),
                         onPressed: _verify,
                         child: const Text('Verificar'),
                       ),
@@ -368,7 +365,7 @@ class _SummaryCard extends StatelessWidget {
                 ],
               ),
               FilledButton.icon(
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+                style: FilledButton.styleFrom(minimumSize: Size.zero),
                 onPressed: onNewCampaign,
                 icon: const Icon(Icons.add, size: 18),
                 label: const Text('Nueva Campaña'),
@@ -593,8 +590,8 @@ class _CampaignCard extends StatelessWidget {
                 ),
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sm,
-                    vertical: AppSpacing.xs,
+                    horizontal: 10,
+                    vertical: 5,
                   ),
                   decoration: BoxDecoration(
                     color: statusColor.withValues(alpha: 0.12),

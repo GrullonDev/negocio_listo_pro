@@ -3,16 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-String randomSecret({int length = 24}) {
+String randomSecret() {
   final random = Random.secure();
-  return List.generate(
-    length,
-    (_) => random.nextInt(16).toRadixString(16),
-  ).join();
+  return List.generate(64, (_) => random.nextInt(16).toRadixString(16)).join();
 }
 
-String get _dart =>
-    '${File(Platform.resolvedExecutable).parent.path}'
+String get _dart => '${File(Platform.resolvedExecutable).parent.path}'
     '${Platform.pathSeparator}${Platform.isWindows ? 'dart.exe' : 'dart'}';
 
 /// Genera `build/` una vez, igual que en un despliegue.
@@ -26,9 +22,7 @@ Future<void> buildServer() async {
     environment: {'PATH': '${File(_dart).parent.path}$separator$path'},
   );
   if (result.exitCode != 0) {
-    throw StateError(
-      'dart_frog build falló:\n${result.stdout}${result.stderr}',
-    );
+    throw StateError('dart_frog build falló:\n${result.stdout}${result.stderr}');
   }
 }
 
@@ -41,6 +35,17 @@ class ApiResponse {
 
   Map<String, dynamic> get json => jsonDecode(body) as Map<String, dynamic>;
   Map<String, dynamic> get data => json['data'] as Map<String, dynamic>;
+}
+
+/// Cómo terminó un arranque que debía fallar.
+class FailedStartup {
+  FailedStartup(this.exitCode, this.output, {required this.acceptedConnection});
+
+  final int exitCode;
+  final String output;
+
+  /// Si en algún momento el puerto llegó a aceptar conexiones.
+  final bool acceptedConnection;
 }
 
 /// Proceso real del backend escuchando en loopback.
@@ -79,6 +84,61 @@ class TestServer {
     process.stderr.transform(utf8.decoder).listen(server.logs.write);
     await server._waitForPort();
     return server;
+  }
+
+  /// Arranca un servidor cuya configuración debe rechazarse y espera a que el
+  /// proceso termine, sondeando el puerto mientras vive.
+  ///
+  /// No hereda `JWT_SECRET`: solo cuenta el de [environment] o [dotEnv].
+  static Future<FailedStartup> startExpectingFailure(
+    Map<String, String> environment, {
+    String? dotEnv,
+  }) async {
+    final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = socket.port;
+    await socket.close();
+
+    final directory = Directory.systemTemp.createTempSync('nlp_api_test_');
+    try {
+      if (dotEnv != null) {
+        File('${directory.path}/.env').writeAsStringSync(dotEnv);
+      }
+      final process = await Process.start(
+        _dart,
+        [File('build/bin/server.dart').absolute.path],
+        workingDirectory: directory.path,
+        includeParentEnvironment: false,
+        environment: {
+          ...Map.of(Platform.environment)..remove('JWT_SECRET'),
+          ...environment,
+          'PORT': '$port',
+        },
+      );
+      final output = StringBuffer();
+      final drained = Future.wait([
+        process.stdout.transform(utf8.decoder).forEach(output.write),
+        process.stderr.transform(utf8.decoder).forEach(output.write),
+      ]);
+
+      int? code;
+      final exited = process.exitCode.then((value) => code = value);
+      var accepted = false;
+      final deadline = DateTime.now().add(const Duration(seconds: 60));
+      while (code == null && !accepted && DateTime.now().isBefore(deadline)) {
+        try {
+          (await Socket.connect('127.0.0.1', port)).destroy();
+          accepted = true;
+        } on SocketException {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      }
+      if (code == null) process.kill();
+      await exited;
+      await drained;
+      return FailedStartup(code!, '$output', acceptedConnection: accepted);
+    } finally {
+      directory.deleteSync(recursive: true);
+    }
   }
 
   Future<void> _waitForPort() async {

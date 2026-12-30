@@ -23,6 +23,7 @@ Future<void> _ensureInitialized() {
   });
 }
 
+/// `main.dart` ya cargó y validó la configuración antes de abrir el puerto.
 Future<void> _initialize() async {
   await Database.init();
   await const BootstrapService().run();
@@ -78,7 +79,9 @@ Middleware _corsMiddleware() {
         );
       }
       final response = await handler(context);
-      return response.copyWith(headers: {...response.headers, ..._corsHeaders});
+      return response.copyWith(
+        headers: {...response.headers, ..._corsHeaders},
+      );
     };
   };
 }

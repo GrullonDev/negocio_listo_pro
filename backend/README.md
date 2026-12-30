@@ -1,7 +1,5 @@
 # Backend — NegocioListo Pro
 
-Antes de arrancar, configura `JWT_SECRET` con la salida de `openssl rand -hex 32` en el entorno o en `.env`. Si se usó la clave de reserva anterior, rótala y vuelve a iniciar sesión.
-
 Backend REST API construido con [Dart Frog](https://dartfrog.vgv.dev/) y PostgreSQL.
 
 ## Estructura
@@ -58,6 +56,38 @@ backend/
 Ver [docs/DEVELOPMENT_SETUP.md](../docs/DEVELOPMENT_SETUP.md). El servidor
 escucha solo en loopback; un despliegue en contenedor necesita
 `BACKEND_HOST=0.0.0.0`.
+
+## Secreto JWT
+
+`JWT_SECRET` firma las sesiones de negocio y de plataforma. Es obligatorio y no
+tiene valor de reserva. Si falta, está vacío, tiene menos de 32 bytes, conserva
+un valor de ejemplo o es repetitivo, el servidor termina con código 78 sin
+abrir el puerto. El mensaje indica el motivo, nunca el valor.
+
+- Generar uno por entorno: `openssl rand -hex 32`.
+- Una variable del entorno tiene prioridad sobre `backend/.env`, también si está
+  vacía: en ese caso el arranque se rechaza en lugar de usar `.env`.
+- No lo comparta entre entornos ni lo escriba en el repositorio, en registros o
+  en capturas. En un despliegue, use el gestor de secretos de la plataforma.
+- Estas reglas detectan descuidos, no miden aleatoriedad: use siempre un valor
+  generado. Si contiene un texto típico de ejemplo (`changeme`, `jwt-secret`…)
+  se rechaza aunque el resto sea aleatorio: no le añada prefijos.
+- `tool/migrate.dart` no firma sesiones y no lo necesita.
+
+### Rotación
+
+Rote si el valor pudo verse, si alguien con acceso deja el equipo o si alguna
+instalación arrancó sin `JWT_SECRET` propio (usó un valor público).
+
+1. Genere el nuevo secreto y guárdelo donde lo lea el servidor.
+2. Reinicie **todas** las instancias a la vez: solo se lee al arrancar y las que
+   conserven el anterior rechazarán los tokens nuevos.
+3. Compruebe que un token anterior recibe 401 y que se puede iniciar sesión.
+4. Elimine el secreto anterior.
+
+Rotar invalida de inmediato todas las sesiones, de negocio y de plataforma: los
+usuarios deben volver a entrar. No cambia contraseñas ni datos. No hay periodo
+de convivencia entre dos secretos.
 
 ## Pruebas de integración
 

@@ -5,6 +5,7 @@ export 'src/bookings/booking_service.dart';
 export 'src/common/json_response.dart';
 export 'src/common/request_helpers.dart';
 export 'src/config/env.dart';
+export 'src/config/jwt_secret_policy.dart';
 export 'src/coupons/coupon_service.dart';
 export 'src/customers/customer_service.dart';
 export 'src/database/database.dart';

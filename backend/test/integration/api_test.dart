@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:dart_jsonwebtoken/dart_jsonwebtoken.dart';
+import 'package:dotenv/dotenv.dart';
 import 'package:postgres/postgres.dart';
 import 'package:test/test.dart';
 
@@ -12,7 +15,7 @@ void main() {
   late TestDatabase database;
   late TestServer server;
   late Map<String, String> environment;
-  final jwtSecret = randomSecret(length: 64);
+  final jwtSecret = randomSecret();
   final adminPassword = randomSecret();
   final ownerPassword = randomSecret();
 
@@ -29,6 +32,7 @@ void main() {
     environment = {
       ...database.environment,
       'JWT_SECRET': jwtSecret,
+      'SUPER_ADMIN_EMAIL': 'ops@example.test',
       'SUPER_ADMIN_PASSWORD': adminPassword,
     };
     server = await TestServer.start(environment);
@@ -208,9 +212,97 @@ void main() {
     });
   });
 
+  group('firma de las sesiones', () {
+    late Map<String, dynamic> claims;
+
+    setUpAll(() async {
+      final token = (await register())['access_token'] as String;
+      claims = JWT.verify(token, SecretKey(jwtSecret)).payload
+          as Map<String, dynamic>;
+    });
+
+    Map<String, dynamic> tenantClaims() =>
+        {for (final key in ['sub', 'tid', 'role']) key: claims[key]};
+    Map<String, dynamic> platformClaims() =>
+        {'sub': claims['sub'], 'role': 'super_admin', 'scope': 'platform'};
+
+    String sign(
+      Map<String, dynamic> payload,
+      String secret, {
+      Duration expiresIn = const Duration(minutes: 5),
+    }) =>
+        JWT(payload, issuer: 'negociolisto-backend')
+            .sign(SecretKey(secret), expiresIn: expiresIn);
+
+    Future<int> tenantStatus(String token) async =>
+        (await server.request('GET', '/api/v1/transactions', token: token))
+            .status;
+    Future<int> platformStatus(String token) async =>
+        (await server.request('GET', '/api/v1/platform/brands', token: token))
+            .status;
+
+    test('acepta tokens firmados con el secreto configurado', () async {
+      expect(await tenantStatus(sign(tenantClaims(), jwtSecret)), 200);
+      expect(await platformStatus(sign(platformClaims(), jwtSecret)), 200);
+    });
+
+    test('el login de plataforma emite tokens con ese secreto', () async {
+      final login = await server.request(
+        'POST',
+        '/api/v1/platform/auth/login',
+        body: {'email': 'ops@example.test', 'password': adminPassword},
+      );
+      expect(login.status, 200);
+      final token = login.data['access_token'] as String;
+      expect(JWT.tryVerify(token, SecretKey(jwtSecret)) != null, isTrue);
+      expect(await platformStatus(token), 200);
+      expect(await tenantStatus(token), 401);
+    });
+
+    test('rechaza los mismos datos firmados con otro secreto', () async {
+      final example = DotEnv(quiet: true)..load(['.env.example']);
+      for (final secret in [
+        randomSecret(),
+        'dev-secret-change-me',
+        example['JWT_SECRET']!,
+      ]) {
+        expect(await tenantStatus(sign(tenantClaims(), secret)), 401);
+        expect(await platformStatus(sign(platformClaims(), secret)), 401);
+      }
+    });
+
+    test('rechaza tokens alterados, sin firma o caducados', () async {
+      final parts = sign(tenantClaims(), jwtSecret).split('.');
+      String encode(Object value) =>
+          base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
+      final otherTenant = encode({
+        ...tenantClaims(),
+        'tid': '00000000-0000-0000-0000-000000000001',
+      });
+      final unsigned = encode({'alg': 'none', 'typ': 'JWT'});
+
+      expect(await tenantStatus('${parts[0]}.$otherTenant.${parts[2]}'), 401);
+      expect(await tenantStatus('${parts[0]}.${parts[1]}.'), 401);
+      expect(await tenantStatus('$unsigned.${parts[1]}.'), 401);
+      expect(
+        await tenantStatus(
+          sign(
+            tenantClaims(),
+            jwtSecret,
+            expiresIn: const Duration(minutes: -1),
+          ),
+        ),
+        401,
+      );
+    });
+  });
+
   test('los secretos no aparecen en los registros', () async {
     await register();
-    expect(server.logs.toString(), contains('/api/v1/auth/register-business'));
+    expect(
+      server.logs.toString().contains('/api/v1/auth/register-business'),
+      isTrue,
+    );
     for (final secret in [
       database.password,
       jwtSecret,
@@ -221,7 +313,73 @@ void main() {
     }
   });
 
+  group('arranque con un secreto JWT no válido', () {
+    final weak = randomSecret().substring(0, 20);
+    final example = DotEnv(quiet: true)..load(['.env.example']);
+    final cases = <String, ({String? env, String? dotEnv, String reason})>{
+      'ausente': (env: null, dotEnv: null, reason: 'no está definido'),
+      'vacío': (env: '', dotEnv: null, reason: 'está vacío'),
+      'el antiguo valor de reserva': (
+        env: 'dev-secret-change-me',
+        dotEnv: null,
+        reason: 'valor de ejemplo',
+      ),
+      'el valor de .env.example': (
+        env: null,
+        dotEnv: example['JWT_SECRET'],
+        reason: 'valor de ejemplo',
+      ),
+      'corto': (env: weak, dotEnv: null, reason: 'demasiado corto'),
+      'repetitivo': (env: 'ab' * 32, dotEnv: null, reason: 'predecible'),
+      'vacío en el entorno aunque .env tenga uno válido': (
+        env: '',
+        dotEnv: randomSecret(),
+        reason: 'está vacío',
+      ),
+    };
+    for (final MapEntry(key: name, value: scenario) in cases.entries) {
+      test('$name: termina sin abrir el puerto', () async {
+        final base = Map.of(environment)..remove('JWT_SECRET');
+        final result = await TestServer.startExpectingFailure(
+          {
+            ...base,
+            if (scenario.env != null) 'JWT_SECRET': scenario.env!,
+          },
+          dotEnv: scenario.dotEnv == null
+              ? null
+              : 'JWT_SECRET=${scenario.dotEnv}\n',
+        );
+        expect(result.acceptedConnection, isFalse);
+        // Sin volcar la salida: si algo falla, podría contener el secreto.
+        expect(result.exitCode, 78);
+        expect(result.output.contains('JWT_SECRET'), isTrue);
+        expect(result.output.contains(scenario.reason), isTrue);
+        for (final value in [scenario.env, scenario.dotEnv]) {
+          if (value == null || value.isEmpty) continue;
+          expect(result.output.contains(value), isFalse);
+        }
+      });
+    }
+  });
+
   group('arranque', () {
+    test('el secreto JWT del entorno tiene prioridad sobre .env', () async {
+      final fromFile = randomSecret();
+      final other = await TestServer.start(
+        environment,
+        dotEnv: 'JWT_SECRET=$fromFile\n',
+      );
+      addTearDown(other.stop);
+      final login = await other.request(
+        'POST',
+        '/api/v1/auth/login',
+        body: {'email': 'demo@negociolisto.pro', 'password': 'demo1234'},
+      );
+      final token = login.data['access_token'] as String;
+      expect(JWT.tryVerify(token, SecretKey(jwtSecret)), isNotNull);
+      expect(JWT.tryVerify(token, SecretKey(fromFile)), isNull);
+    });
+
     test('el entorno real tiene prioridad sobre .env', () async {
       final other = await TestServer.start(
         environment,

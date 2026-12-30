@@ -25,7 +25,7 @@ archivo está ignorado por Git.
 ```powershell
 if (-not (Test-Path backend\.env)) {
   function New-Secret {
-    $bytes = New-Object byte[] 32
+    $bytes = New-Object byte[] 24
     [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     -join ($bytes | ForEach-Object { $_.ToString('x2') })
   }
@@ -39,6 +39,10 @@ if (-not (Test-Path backend\.env)) {
 
 La contraseña de PostgreSQL queda fijada al crear el volumen: cambiarla después
 en `.env` no la cambia en la base.
+
+El servidor no arranca sin un `JWT_SECRET` propio de al menos 32 bytes; los que
+genera este script sirven. Requisitos y rotación en
+[backend/README.md](../backend/README.md#secreto-jwt).
 
 ## Arrancar todo
 

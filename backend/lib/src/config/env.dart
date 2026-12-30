@@ -2,10 +2,12 @@ import 'dart:io';
 
 import 'package:dotenv/dotenv.dart';
 
+import 'package:backend/src/config/jwt_secret_policy.dart';
+
 class Env {
   Env._();
 
-  static late final DotEnv _dotenv;
+  static late DotEnv _dotenv;
 
   static void load() {
     _dotenv = DotEnv();
@@ -28,22 +30,15 @@ class Env {
 
   static String get databasePassword => _dotenv['DATABASE_PASSWORD'] ?? '';
 
-  static late final String jwtSecret;
+  /// Secreto que firma las sesiones de negocio y de plataforma. No tiene valor
+  /// de reserva: lanza [InsecureConfigurationException] si no es aceptable.
+  static String get jwtSecret =>
+      JwtSecretPolicy.validate(_dotenv[JwtSecretPolicy.variable]);
 
-  static void loadServerConfig() {
-    load();
-    jwtSecret = validateJwtSecret(_dotenv['JWT_SECRET']);
-  }
-
-  static String validateJwtSecret(String? value) {
-    if (value == null ||
-        !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(value) ||
-        value.toLowerCase().split('').toSet().length < 8) {
-      throw StateError(
-        'JWT_SECRET debe contener 32 bytes aleatorios en hexadecimal.',
-      );
-    }
-    return value;
+  /// Comprueba lo imprescindible para atender peticiones. Se llama antes de
+  /// abrir el puerto; `tool/migrate.dart` no firma sesiones y no lo necesita.
+  static void validateServerSecurity() {
+    jwtSecret;
   }
 
   static int get jwtAccessExpiryMinutes =>

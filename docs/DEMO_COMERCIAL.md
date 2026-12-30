@@ -7,18 +7,15 @@ Guion de 6 minutos para presentar la app a dueños de negocios de servicios (sal
 ## 0. Preparación (10 min antes)
 
 ```bash
-# Ensayo: borra los datos y vuelve a sembrarlos en cada arranque
-fvm flutter run --dart-define=BRAND=salon --dart-define=DEMO_RESET=true
-
-# Demo real: siembra solo si la base está vacía (lo que agregues en vivo se conserva)
-fvm flutter run --dart-define=BRAND=salon
+# Ensayo: abre la base comercial de muestra y siembra solo si está vacía
+fvm flutter run --dart-define=BRAND=salon --dart-define=DEMO_SEED=true
 ```
 
 | Flag         | Valores                                   | Efecto                              |
 | ------------ | ----------------------------------------- | ----------------------------------- |
 | `BRAND`      | `default`, `salon`, `barberia`, `clinica` | Nombre, lema, colores y moneda      |
-| `DEMO_RESET` | `true` / `false` (defecto)                | Borra y vuelve a sembrar al iniciar |
-| `DEMO_SEED`  | `true` (defecto) / `false`                | Pon `false` en builds de producción |
+| `DEMO_RESET` | `true` / `false` (defecto)                | Opción retirada. Los registros creados durante el ensayo se conservan |
+| `DEMO_SEED`  | `true` / `false` (defecto)                | Abre la base de ensayo separada. Ignorado en release |
 
 Checklist:
 

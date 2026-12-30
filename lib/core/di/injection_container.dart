@@ -71,16 +71,20 @@ final GetIt sl = GetIt.instance;
 
 Future<void> initDependencyInjection() async {
   final appDir = await getApplicationDocumentsDirectory();
-  final isar = await Isar.open([
-    UserModelSchema,
-    CredentialModelSchema,
-    TransactionModelSchema,
-    BookingModelSchema,
-    CustomerModelSchema,
-    CouponModelSchema,
-    SyncOperationModelSchema,
-    SyncCursorModelSchema,
-  ], directory: appDir.path);
+  final isar = await Isar.open(
+    [
+      UserModelSchema,
+      CredentialModelSchema,
+      TransactionModelSchema,
+      BookingModelSchema,
+      CustomerModelSchema,
+      CouponModelSchema,
+      SyncOperationModelSchema,
+      SyncCursorModelSchema,
+    ],
+    directory: appDir.path,
+    name: DemoSeeder.enabled ? DemoSeeder.databaseName : Isar.defaultName,
+  );
   sl.registerSingleton<Isar>(isar);
 
   await _seedDemoCredentials(isar);
@@ -252,9 +256,7 @@ Future<void> initDependencyInjection() async {
   sl.registerLazySingleton<PlatformRepository>(
     () => PlatformRepositoryImpl(remoteDataSource: sl()),
   );
-  sl.registerFactory(
-    () => PlatformAdminBloc(repository: sl()),
-  );
+  sl.registerFactory(() => PlatformAdminBloc(repository: sl()));
 }
 
 Future<void> _seedDemoCredentials(Isar isar) async {

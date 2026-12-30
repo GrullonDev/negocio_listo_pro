@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:get_it/get_it.dart';
 import 'package:isar_community/isar.dart';
 import 'package:path_provider/path_provider.dart';
@@ -87,7 +88,7 @@ Future<void> initDependencyInjection({
   ], directory: appDir.path, name: demoMode.databaseName);
   sl.registerSingleton<Isar>(isar);
 
-  await _seedDemoCredentials(isar);
+  await seedDemoCredentials(isar);
   if (demoMode.enabled) {
     await DemoSeeder(isar).run(reset: demoMode.reset);
   }
@@ -270,7 +271,8 @@ Future<void> initDependencyInjection({
   );
 }
 
-Future<void> _seedDemoCredentials(Isar isar) async {
+@visibleForTesting
+Future<void> seedDemoCredentials(Isar isar) async {
   await _seedCredentialIfAbsent(
     isar,
     email: 'demo@negociolisto.pro',
@@ -300,12 +302,6 @@ Future<void> _seedCredentialIfAbsent(
   required String tenantId,
   required String tenantName,
 }) async {
-  final existing = await isar.credentialModels
-      .filter()
-      .emailEqualTo(email, caseSensitive: false)
-      .findFirst();
-  if (existing != null) return;
-
   final tenant = TenantModel()
     ..tenantId = tenantId
     ..name = tenantName
@@ -318,7 +314,13 @@ Future<void> _seedCredentialIfAbsent(
     ..displayName = displayName
     ..tenant = tenant;
 
+  // Dentro de la transacción: dos arranques simultáneos no la crean dos veces.
   await isar.writeTxn(() async {
+    final existing = await isar.credentialModels
+        .filter()
+        .emailEqualTo(email, caseSensitive: false)
+        .findFirst();
+    if (existing != null) return;
     await isar.credentialModels.put(credential);
   });
 }

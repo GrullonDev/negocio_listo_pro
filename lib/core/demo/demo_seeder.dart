@@ -34,9 +34,9 @@ class DemoSeeder {
       );
     }
     if (reset) await _clear();
-    if (!await _isEmpty()) return;
-
+    // Dentro de la transacción: dos arranques simultáneos no siembran dos veces.
     await isar.writeTxn(() async {
+      if (!await _isEmpty()) return;
       await isar.transactionModels.putAll(_transactions());
       await isar.bookingModels.putAll(_bookings());
       await isar.customerModels.putAll(_customers());

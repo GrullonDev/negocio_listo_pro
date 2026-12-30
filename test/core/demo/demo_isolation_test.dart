@@ -10,8 +10,11 @@ import 'package:negocio_listo_pro/core/demo/demo_mode.dart';
 import 'package:negocio_listo_pro/core/demo/demo_seeder.dart';
 import 'package:negocio_listo_pro/core/di/injection_container.dart';
 import 'package:negocio_listo_pro/core/network/api_client.dart';
+import 'package:negocio_listo_pro/features/bookings/data/models/booking_model.dart';
+import 'package:negocio_listo_pro/features/coupons/data/models/coupon_model.dart';
 import 'package:negocio_listo_pro/features/dashboard/data/models/transaction_model.dart';
 import 'package:negocio_listo_pro/features/dashboard/domain/entities/transaction_entity.dart';
+import 'package:negocio_listo_pro/features/loyalty/data/models/customer_model.dart';
 import 'package:negocio_listo_pro/features/platform_admin/data/datasources/platform_remote_datasource.dart';
 
 /// Selección de base y reinicio de la demostración, sobre bases desechables en
@@ -152,6 +155,38 @@ void main() {
         await transactionsIn(DemoMode.demoDatabaseName),
         containsAll(['demo-tx-0', 'en-vivo']),
       );
+    });
+
+    test('repetir el arranque de la demo no duplica los datos', () async {
+      Future<List<int>> launchAndCount(DemoMode mode, {String? sell}) async {
+        await initDependencyInjection(demoMode: mode);
+        final isar = sl<Isar>();
+        if (sell != null) {
+          await isar.writeTxn(() => isar.transactionModels.put(_sale(sell)));
+        }
+        final counts = [
+          await isar.transactionModels.count(),
+          await isar.bookingModels.count(),
+          await isar.customerModels.count(),
+          await isar.couponModels.count(),
+        ];
+        await isar.close();
+        await sl.reset();
+        return counts;
+      }
+
+      final seeded = await launchAndCount(_mode(seed: true));
+      expect(seeded, everyElement(greaterThan(0)));
+      expect(await launchAndCount(_mode(seed: true)), seeded);
+
+      final [transactions, ...others] = seeded;
+      final withSale = [transactions + 1, ...others];
+      expect(await launchAndCount(_mode(seed: true), sell: 'v'), withSale);
+      expect(await launchAndCount(_mode(seed: true)), withSale);
+
+      for (var i = 0; i < 2; i++) {
+        expect(await launchAndCount(_mode(reset: true)), seeded);
+      }
     });
 
     test('release con DEMO_RESET abre el negocio intacto', () async {

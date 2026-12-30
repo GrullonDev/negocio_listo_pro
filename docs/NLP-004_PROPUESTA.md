@@ -1,14 +1,23 @@
 # NLP-004 — Aislamiento de datos por negocio
 
-Estado: **arquitectura aprobada (una base Isar por negocio); 4 decisiones pendientes; sin implementar** · Autor: Claude Code (autorrevisión) · 2026-12-29
+Estado: **arquitectura aprobada (una base Isar por negocio); D1–D4 decididas; sin implementar** · Autor: Claude Code (autorrevisión) · 2026-12-29
 
 Etiquetas: **[E]** comprobado ejecutando · **[C]** verificado leyendo el código · **[P]** propuesta.
 
 > Describe fallos sin corregir y el repositorio es público. No publicarlo sin decidirlo antes; hacer privado el repositorio no retira lo ya publicado.
 
-## 1. Decisiones pendientes
+## 1. Decisiones
 
-Sin respuestas asumidas.
+Aprobadas por Jorge el 2026-12-29. Las alternativas se conservan como contexto.
+
+| | Decisión |
+|---|---|
+| D1 | No se sabe: tratar todos los datos existentes como valiosos |
+| D2 | b) Importación guiada y autorizada; se puede posponer, con respaldo, recuperación, verificación y asignación explícita |
+| D3 | a) Correo único en toda la plataforma, normalizado; detectar conflictos sin modificarlos; no cerrar la puerta a un usuario con varios negocios |
+| D4 | Excluir credenciales, sesión, tokens, bases de negocio y sincronización de la copia automática de Android. Respaldo y recuperación seguros van en una tarea aparte |
+
+No se publica para negocios reales sin un mecanismo de recuperación verificado.
 
 ### D1. ¿Hay algún dispositivo con datos reales de un negocio?
 

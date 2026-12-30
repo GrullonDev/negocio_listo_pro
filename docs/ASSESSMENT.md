@@ -122,10 +122,12 @@ Complejidad: S, M, L, XL. Salvo que se indique otra cosa, las tareas están **pe
 | NLP-012 | Como usuario, quiero leer y tocar todo en pantallas angostas | Altura visible de botones de cupones, `Expanded` en lealtad, tokens de espaciado, montos juntos, textos truncados, decidir el límite de 130 % | Sin desbordes ni texto esencial cortado a 320 y 360 dp, con pruebas | 001 | P1 | M |
 | NLP-013 | Como equipo, quiero compilaciones reproducibles | Versionar `pubspec.lock` de app y backend; `--enforce-lockfile` en CI (§11) | Un clon nuevo resuelve las mismas versiones | Autorización | P1 | S |
 | NLP-014 | Como operador, quiero un administrador sin credenciales por defecto | Sin valores en el código; alta explícita; cambiar la clave de cualquier instalación existente | El servidor no crea administradores sin configuración; ninguna instalación usa la clave publicada | 002 | P0 | S |
-| NLP-015 | Como sistema, quiero que nadie pueda falsificar sesiones | Secreto JWT obligatorio y largo, sin valor de reserva; rotarlo donde se usó | Sin secreto válido el backend no arranca | 002 | P0 | S |
+| NLP-015 | Como sistema, quiero que nadie pueda falsificar sesiones | Secreto JWT obligatorio y largo, sin valor de reserva; rotarlo donde se usó | Sin secreto válido el backend no arranca. **Implementado, pendiente de integrar** (`qa/NLP-015.md`); falta rotar donde se usó el valor público | 002 | P0 | S |
 | NLP-016 | Como negocio, no quiero cuentas demo en mi app | Sin alta automática de cuentas; nunca en release | Una compilación release no tiene cuentas sembradas | 003 para publicar | P0 | S |
-| NLP-017 | Como negocio, no quiero datos inventados | Datos demo desactivados por defecto, solo en negocio demo, nunca en release | Una instalación limpia empieza vacía | 004A | P0 | S |
-| NLP-018 | Como negocio, no quiero perder datos por una opción de compilación | Quitar el borrado de `DEMO_RESET` o limitarlo a la base demo; nunca en release | Ninguna configuración borra datos de un negocio real | — | P0 | S |
+| NLP-017 | Como negocio, no quiero datos inventados | Datos demo desactivados por defecto, solo en negocio demo, nunca en release. **NLP-018 ya lo cubre en gran parte** (ver nota) | Una instalación limpia empieza sin movimientos, citas, clientes ni cupones; comprobado en un APK release | 018 | P0 | S |
+| NLP-018 | Como negocio, no quiero perder datos por una opción de compilación | Quitar el borrado de `DEMO_RESET` o limitarlo a la base demo; nunca en release | Ninguna configuración borra datos de un negocio real. **Implementado, pendiente de integrar** (`qa/NLP-018.md`) | — | P0 | S |
+
+**NLP-017 y NLP-018 se solapan.** Separar la base de demostración (018) obligó a desactivar el sembrado por defecto, que era el núcleo de 017. **[P]** Reducir NLP-017 a comprobarlo en un APK release y cerrarla; ya no depende de 004A. Quedan fuera los datos de ejemplo ya sembrados en bases de negocio (NLP-004B) y las cuentas demo, que se siguen creando en todas las compilaciones (NLP-016, abierta).
 
 ### Sprint 2 — Catálogo, POS y dashboard
 
@@ -245,17 +247,11 @@ El repositorio es público y ya contiene, en su historial, valores por defecto y
 | Hallazgo | Corrección | Tarea |
 |---|---|---|
 | Administrador de plataforma por defecto | Quitarlo del código; cambiar la clave en la aplicación o API (editar `.env` no actualiza una cuenta existente) | NLP-014 |
-| Secreto JWT de reserva (firma sesiones de negocio y de plataforma) | Exigirlo al arrancar y rotarlo | NLP-015 |
+| Secreto JWT de reserva (firma sesiones de negocio y de plataforma) | Exigirlo al arrancar (implementado, pendiente de integrar) y rotarlo | NLP-015 |
 | Cuentas demo automáticas | No crearlas en release | NLP-016 |
-| Datos demo automáticos | Desactivados por defecto | NLP-017 |
-| `DEMO_RESET` borra datos de negocio | Eliminar o limitar | NLP-018 |
+| Datos demo automáticos | Desactivados por defecto (hecho en NLP-018, pendiente de integrar) | NLP-017 |
+| `DEMO_RESET` borra datos de negocio | Limitado a la base demo (implementado, pendiente de integrar) | NLP-018 |
 
 Regla para producción y release: nunca se activan en silencio credenciales demo, borrados ni secretos de reserva; ante una configuración ausente, el sistema falla con un mensaje claro.
 
 No se sabe si existe alguna instalación desplegada con estos valores. Si la hay, rotar de inmediato.
-
-## Decisiones de NLP-004 y relación con NLP-017
-
-Se aprobó una base Isar por negocio. La base comercial de ensayo separada cubre el almacenamiento de las muestras de NLP-017 y elimina el borrado de NLP-018. NLP-004A sigue a cargo de abrir la base del negocio autenticado y separar sesiones, colas y cursores. La prueba entre dos negocios sigue siendo necesaria.
-
-La [propuesta de NLP-004](NLP-004_PROPUESTA.md) mantiene abiertas D1 (dispositivos con datos reales), D2 (autoridad de importación), D3 (identidad de acceso) y D4 (respaldo Android).

@@ -4,7 +4,6 @@ import 'package:dart_frog/dart_frog.dart';
 
 import 'package:backend/src/auth/auth_service.dart';
 import 'package:backend/src/bookings/booking_service.dart';
-import 'package:backend/src/config/env.dart';
 import 'package:backend/src/coupons/coupon_service.dart';
 import 'package:backend/src/customers/customer_service.dart';
 import 'package:backend/src/database/database.dart';
@@ -14,7 +13,6 @@ import 'package:backend/src/platform/platform_service.dart';
 import 'package:backend/src/transactions/transaction_service.dart';
 
 Future<void>? _initialization;
-bool _envLoaded = false;
 
 /// Comparte una sola inicialización entre peticiones simultáneas y la
 /// reintenta en la siguiente petición si falla (p. ej. base aún apagada).
@@ -26,10 +24,6 @@ Future<void> _ensureInitialized() {
 }
 
 Future<void> _initialize() async {
-  if (!_envLoaded) {
-    Env.load();
-    _envLoaded = true;
-  }
   await Database.init();
   await const BootstrapService().run();
 }
@@ -84,9 +78,7 @@ Middleware _corsMiddleware() {
         );
       }
       final response = await handler(context);
-      return response.copyWith(
-        headers: {...response.headers, ..._corsHeaders},
-      );
+      return response.copyWith(headers: {...response.headers, ..._corsHeaders});
     };
   };
 }

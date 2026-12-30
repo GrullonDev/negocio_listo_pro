@@ -25,7 +25,7 @@ archivo está ignorado por Git.
 ```powershell
 if (-not (Test-Path backend\.env)) {
   function New-Secret {
-    $bytes = New-Object byte[] 24
+    $bytes = New-Object byte[] 32
     [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     -join ($bytes | ForEach-Object { $_.ToString('x2') })
   }

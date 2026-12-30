@@ -12,7 +12,7 @@ void main() {
   late TestDatabase database;
   late TestServer server;
   late Map<String, String> environment;
-  final jwtSecret = randomSecret();
+  final jwtSecret = randomSecret(length: 64);
   final adminPassword = randomSecret();
   final ownerPassword = randomSecret();
 

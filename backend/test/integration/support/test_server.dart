@@ -3,12 +3,16 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-String randomSecret() {
+String randomSecret({int length = 24}) {
   final random = Random.secure();
-  return List.generate(24, (_) => random.nextInt(16).toRadixString(16)).join();
+  return List.generate(
+    length,
+    (_) => random.nextInt(16).toRadixString(16),
+  ).join();
 }
 
-String get _dart => '${File(Platform.resolvedExecutable).parent.path}'
+String get _dart =>
+    '${File(Platform.resolvedExecutable).parent.path}'
     '${Platform.pathSeparator}${Platform.isWindows ? 'dart.exe' : 'dart'}';
 
 /// Genera `build/` una vez, igual que en un despliegue.
@@ -22,7 +26,9 @@ Future<void> buildServer() async {
     environment: {'PATH': '${File(_dart).parent.path}$separator$path'},
   );
   if (result.exitCode != 0) {
-    throw StateError('dart_frog build falló:\n${result.stdout}${result.stderr}');
+    throw StateError(
+      'dart_frog build falló:\n${result.stdout}${result.stderr}',
+    );
   }
 }
 

@@ -1,5 +1,7 @@
 # Backend — NegocioListo Pro
 
+Antes de arrancar, configura `JWT_SECRET` con la salida de `openssl rand -hex 32` en el entorno o en `.env`. Si se usó la clave de reserva anterior, rótala y vuelve a iniciar sesión.
+
 Backend REST API construido con [Dart Frog](https://dartfrog.vgv.dev/) y PostgreSQL.
 
 ## Estructura

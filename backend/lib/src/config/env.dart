@@ -28,8 +28,23 @@ class Env {
 
   static String get databasePassword => _dotenv['DATABASE_PASSWORD'] ?? '';
 
-  static String get jwtSecret =>
-      _dotenv['JWT_SECRET'] ?? 'dev-secret-change-me';
+  static late final String jwtSecret;
+
+  static void loadServerConfig() {
+    load();
+    jwtSecret = validateJwtSecret(_dotenv['JWT_SECRET']);
+  }
+
+  static String validateJwtSecret(String? value) {
+    if (value == null ||
+        !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(value) ||
+        value.toLowerCase().split('').toSet().length < 8) {
+      throw StateError(
+        'JWT_SECRET debe contener 32 bytes aleatorios en hexadecimal.',
+      );
+    }
+    return value;
+  }
 
   static int get jwtAccessExpiryMinutes =>
       int.parse(_dotenv['JWT_ACCESS_EXPIRY_MINUTES'] ?? '15');

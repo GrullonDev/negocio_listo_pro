@@ -1,6 +1,6 @@
-import 'package:flutter/foundation.dart';
 import 'package:isar_community/isar.dart';
 
+import 'package:negocio_listo_pro/core/demo/demo_mode.dart';
 import 'package:negocio_listo_pro/features/bookings/data/models/booking_model.dart';
 import 'package:negocio_listo_pro/features/bookings/domain/entities/booking_entity.dart';
 import 'package:negocio_listo_pro/features/coupons/data/models/coupon_model.dart';
@@ -16,22 +16,27 @@ import 'package:negocio_listo_pro/features/loyalty/domain/entities/customer_loya
 /// "today" and the dashboard always shows the last 30 days, no matter
 /// when the demo runs.
 ///
+/// Solo trabaja sobre la base de demostración ([DemoMode.demoDatabaseName]) y
+/// se niega a leer, sembrar o borrar cualquier otra.
 class DemoSeeder {
-  static const enabled = !kReleaseMode && bool.fromEnvironment('DEMO_SEED');
-  static const databaseName = 'commercial_demo';
-
   final Isar isar;
   final DateTime _now;
 
   DemoSeeder(this.isar, {DateTime? now}) : _now = now ?? DateTime.now();
 
-  Future<void> run() async {
-    if (!enabled || isar.name != databaseName) return;
+  /// Con [reset] borra antes los datos de demostración, para que cada ensayo
+  /// empiece igual.
+  Future<void> run({bool reset = false}) async {
+    if (isar.name != DemoMode.demoDatabaseName) {
+      throw StateError(
+        'DemoSeeder solo admite la base "${DemoMode.demoDatabaseName}"; '
+        'recibió "${isar.name}".',
+      );
+    }
+    if (reset) await _clear();
+    if (!await _isEmpty()) return;
 
     await isar.writeTxn(() async {
-      if (!await _isEmpty()) {
-        return;
-      }
       await isar.transactionModels.putAll(_transactions());
       await isar.bookingModels.putAll(_bookings());
       await isar.customerModels.putAll(_customers());
@@ -44,6 +49,15 @@ class DemoSeeder {
         await isar.bookingModels.count() == 0 &&
         await isar.customerModels.count() == 0 &&
         await isar.couponModels.count() == 0;
+  }
+
+  Future<void> _clear() async {
+    await isar.writeTxn(() async {
+      await isar.transactionModels.clear();
+      await isar.bookingModels.clear();
+      await isar.customerModels.clear();
+      await isar.couponModels.clear();
+    });
   }
 
   DateTime _at(int dayOffset, int hour, [int minute = 0]) {

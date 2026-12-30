@@ -2,8 +2,10 @@ import 'package:get_it/get_it.dart';
 import 'package:isar_community/isar.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'package:negocio_listo_pro/core/demo/demo_mode.dart';
 import 'package:negocio_listo_pro/core/demo/demo_seeder.dart';
 import 'package:negocio_listo_pro/core/network/api_client.dart';
+import 'package:negocio_listo_pro/core/network/offline_http_client.dart';
 import 'package:negocio_listo_pro/core/session/session_context.dart';
 import 'package:negocio_listo_pro/core/sync/dispatchers/booking_sync_dispatcher.dart';
 import 'package:negocio_listo_pro/core/sync/dispatchers/coupon_sync_dispatcher.dart';
@@ -69,30 +71,37 @@ import 'package:negocio_listo_pro/features/platform_admin/presentation/bloc/plat
 
 final GetIt sl = GetIt.instance;
 
-Future<void> initDependencyInjection() async {
+Future<void> initDependencyInjection({
+  DemoMode demoMode = DemoMode.current,
+}) async {
   final appDir = await getApplicationDocumentsDirectory();
-  final isar = await Isar.open(
-    [
-      UserModelSchema,
-      CredentialModelSchema,
-      TransactionModelSchema,
-      BookingModelSchema,
-      CustomerModelSchema,
-      CouponModelSchema,
-      SyncOperationModelSchema,
-      SyncCursorModelSchema,
-    ],
-    directory: appDir.path,
-    name: DemoSeeder.enabled ? DemoSeeder.databaseName : Isar.defaultName,
-  );
+  final isar = await Isar.open([
+    UserModelSchema,
+    CredentialModelSchema,
+    TransactionModelSchema,
+    BookingModelSchema,
+    CustomerModelSchema,
+    CouponModelSchema,
+    SyncOperationModelSchema,
+    SyncCursorModelSchema,
+  ], directory: appDir.path, name: demoMode.databaseName);
   sl.registerSingleton<Isar>(isar);
 
   await _seedDemoCredentials(isar);
-  await DemoSeeder(isar).run();
+  if (demoMode.enabled) {
+    await DemoSeeder(isar).run(reset: demoMode.reset);
+  }
 
   // Core services
   sl.registerSingleton<SessionContext>(SessionContext());
-  sl.registerLazySingleton<ApiClient>(() => ApiClient());
+  // La demostración no usa la red ni los tokens del negocio.
+  final httpClient = demoMode.enabled ? OfflineHttpClient() : null;
+  sl.registerLazySingleton<ApiClient>(
+    () => ApiClient(
+      client: httpClient,
+      tokenPrefix: demoMode.enabled ? 'demo_' : '',
+    ),
+  );
   sl.registerLazySingleton<SyncRepository>(() => SyncRepository(sl()));
   sl.registerLazySingleton<SyncService>(() {
     final service = SyncService(syncRepository: sl(), apiClient: sl());
@@ -251,12 +260,14 @@ Future<void> initDependencyInjection() async {
 
   // Platform Admin
   sl.registerLazySingleton<PlatformRemoteDataSource>(
-    () => PlatformRemoteDataSource(),
+    () => PlatformRemoteDataSource(client: httpClient),
   );
   sl.registerLazySingleton<PlatformRepository>(
     () => PlatformRepositoryImpl(remoteDataSource: sl()),
   );
-  sl.registerFactory(() => PlatformAdminBloc(repository: sl()));
+  sl.registerFactory(
+    () => PlatformAdminBloc(repository: sl()),
+  );
 }
 
 Future<void> _seedDemoCredentials(Isar isar) async {

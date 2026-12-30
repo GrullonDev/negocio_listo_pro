@@ -253,3 +253,9 @@ El repositorio es público y ya contiene, en su historial, valores por defecto y
 Regla para producción y release: nunca se activan en silencio credenciales demo, borrados ni secretos de reserva; ante una configuración ausente, el sistema falla con un mensaje claro.
 
 No se sabe si existe alguna instalación desplegada con estos valores. Si la hay, rotar de inmediato.
+
+## Decisiones de NLP-004 y relación con NLP-017
+
+Se aprobó una base Isar por negocio. La base comercial de ensayo separada cubre el almacenamiento de las muestras de NLP-017 y elimina el borrado de NLP-018. NLP-004A sigue a cargo de abrir la base del negocio autenticado y separar sesiones, colas y cursores. La prueba entre dos negocios sigue siendo necesaria.
+
+La [propuesta de NLP-004](NLP-004_PROPUESTA.md) mantiene abiertas D1 (dispositivos con datos reales), D2 (autoridad de importación), D3 (identidad de acceso) y D4 (respaldo Android).

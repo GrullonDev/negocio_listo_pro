@@ -90,6 +90,39 @@ Rotar invalida de inmediato todas las sesiones, de negocio y de plataforma: los
 usuarios deben volver a entrar. No cambia contraseñas ni datos. No hay periodo
 de convivencia entre dos secretos.
 
+## Base de datos y migraciones
+
+`tool/migrate.dart`, `tool/platform_admin.dart` y `tool/check_database.dart`
+exigen `DATABASE_HOST` y `DATABASE_NAME` en `backend/.env` o en el entorno; si
+faltan, terminan con código 78 sin conectar.
+
+- `dart run tool/check_database.dart`: conexión, versión y estado de cada
+  migración. Solo lectura.
+- `dart run tool/migrate.dart`: muestra la base y el equipo de destino y aplica
+  lo pendiente. Antes de registrar un archivo comprueba tablas, columnas,
+  restricciones e índices. Si no coinciden, lista las diferencias, termina con
+  código 1 y ese archivo no cambia ni registra nada; los anteriores se conservan.
+  Sin nada pendiente también comprueba lo registrado.
+
+Para comprobarlo crea un esquema temporal que siempre revierte: el usuario
+necesita permiso `CREATE` en la base. No revisa disparadores, permisos ni datos.
+Ante una diferencia, haga una copia, corrija el esquema a mano y repita.
+
+El volumen de PostgreSQL se explica en
+[docs/DEVELOPMENT_SETUP.md](../docs/DEVELOPMENT_SETUP.md#volumen-de-postgresql).
+
+## Volver a una versión anterior
+
+Haga siempre una copia de la base antes.
+
+- El esquema no necesita revertirse.
+- Antes de arrancar un backend anterior, defina `BOOTSTRAP_SUPER_ADMIN=false`:
+  las versiones anteriores crean un administrador por sí solas.
+- Una versión anterior de la app añade datos de ejemplo si el negocio no tiene
+  ningún dato. Los existentes se conservan.
+- Un `compose.yaml` anterior puede usar otro volumen: lo escrito entretanto no se
+  ve allí, pero no se pierde.
+
 ## Administrador de plataforma
 
 Al arrancar, el servidor no crea, reactiva ni modifica administradores, y funciona

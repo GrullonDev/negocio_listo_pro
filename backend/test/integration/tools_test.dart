@@ -109,6 +109,105 @@ void main() {
       expect(await registry(), registered);
     });
 
+    /// Base nueva y conexión con su `search_path` fijado para la herramienta.
+    Future<(TestDatabase, Connection)> otherSchemaDatabase(String setup) async {
+      final other = TestDatabase.reserve();
+      await other.create();
+      addTearDown(other.drop);
+      final connection = await other.connect();
+      addTearDown(connection.close);
+      await connection.execute(
+        setup,
+        queryMode: QueryMode.simple,
+        ignoreRows: true,
+      );
+      return (other, connection);
+    }
+
+    const path = 'ALTER ROLE CURRENT_USER IN DATABASE';
+    final sql001 = File('migrations/001_initial_schema.sql')
+        .readAsStringSync()
+        .replaceAll('\r\n', '\n');
+
+    final foreign = <String, String>{
+      'sin checksum':
+          'CREATE TABLE public.schema_migrations (version TEXT); '
+          "INSERT INTO public.schema_migrations VALUES ('x')",
+      'con las mismas filas':
+          'CREATE TABLE public.schema_migrations '
+          '(version TEXT, checksum TEXT); '
+          'INSERT INTO public.schema_migrations VALUES '
+          "('001_initial_schema.sql', md5(\$m\$$sql001\$m\$))",
+    };
+    for (final MapEntry(key: name, value: registry) in foreign.entries) {
+      test('no lee un registro de otro esquema ($name)', () async {
+        final (other, connection) = await otherSchemaDatabase(
+          'CREATE SCHEMA app; $registry',
+        );
+        await connection.execute(
+          '$path "${other.name}" SET search_path TO app, public',
+        );
+
+        final result = await tool('check_database.dart', other.environment);
+
+        expect(result.code, 0, reason: result.output);
+        expect(result.output, contains('Esquema: app'));
+        expect(result.output, contains('pendiente   001_initial_schema.sql'));
+        expect(result.output, isNot(contains('Aviso')));
+      });
+    }
+
+    test('avisa sin escribir si los datos están en otro esquema', () async {
+      final (other, connection) = await otherSchemaDatabase(
+        'CREATE SCHEMA app',
+      );
+      await Migrator(directory: migrations).run(connection);
+      await connection.execute(
+        '$path "${other.name}" SET search_path TO app, public',
+      );
+
+      final result = await tool('check_database.dart', other.environment);
+
+      expect(result.code, 0, reason: result.output);
+      expect(result.output, contains('Aviso'));
+      expect(result.output, contains('esquema "public"'));
+      final created = await connection.execute(
+        "SELECT count(*) FROM pg_tables WHERE schemaname = 'app'",
+      );
+      expect(created.first[0], 0);
+    });
+
+    test('sin ningún esquema en search_path lo dice', () async {
+      final (other, connection) = await otherSchemaDatabase('SELECT 1');
+      await connection.execute(
+        '$path "${other.name}" SET search_path TO no_existe',
+      );
+
+      for (final name in ['check_database.dart', 'migrate.dart']) {
+        final result = await tool(name, other.environment);
+        expect(result.code, 1, reason: result.output);
+        expect(result.output, contains('search_path no apunta a ningún'));
+        expect(result.output, isNot(contains('Unhandled')));
+      }
+    });
+
+    test('una tabla temporal no suplanta al registro', () async {
+      final (_, connection) = await otherSchemaDatabase('SELECT 1');
+      await Migrator(directory: migrations).run(connection);
+      await connection.execute(
+        'CREATE TEMP TABLE schema_migrations (version TEXT, checksum TEXT)',
+      );
+
+      // El migrador y la comprobación siguen usando el del esquema.
+      final report = await Migrator(directory: migrations).run(connection);
+      expect(report.applied, isEmpty);
+      final status = await checkDatabase(connection, migrations);
+      expect(
+        status.migrations['001_initial_schema.sql'],
+        MigrationState.recorded,
+      );
+    });
+
     test('PostgreSQL rechaza escribir en su sesión', () async {
       final session = await database.connect();
       addTearDown(session.close);

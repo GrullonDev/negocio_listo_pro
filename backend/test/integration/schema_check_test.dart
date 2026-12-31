@@ -200,7 +200,7 @@ void main() {
           "ALTER TABLE customers ADD COLUMN extra TEXT NOT NULL DEFAULT 'a';"
           ' ALTER TABLE customers ALTER COLUMN extra DROP DEFAULT',
       repair: 'ALTER TABLE customers ALTER COLUMN extra DROP NOT NULL',
-      says: 'columna adicional obligatoria sin valor por defecto: extra',
+      says: 'columna adicional no admitida: extra',
     ),
     'una restricción de más': (
       change: 'ALTER TABLE customers ADD CONSTRAINT extra CHECK (points < 100)',
@@ -241,6 +241,39 @@ void main() {
       repair: 'DROP TABLE hija',
       says: 'customers: participa en herencia o particiones',
     ),
+    'un dominio de más que rechaza vacíos con CHECK': (
+      change:
+          'CREATE DOMAIN lleno AS TEXT CHECK (VALUE IS NOT NULL); '
+          "ALTER TABLE customers ADD COLUMN extra lleno DEFAULT 'a'; "
+          'ALTER TABLE customers ALTER COLUMN extra DROP DEFAULT',
+      repair: 'ALTER TABLE customers DROP COLUMN extra',
+      says: 'columna adicional no admitida: extra (lleno)',
+    ),
+    'un dominio basado en otro obligatorio': (
+      change:
+          'CREATE DOMAIN base AS TEXT NOT NULL; CREATE DOMAIN hijo AS base; '
+          "ALTER TABLE customers ADD COLUMN extra hijo DEFAULT 'a'; "
+          'ALTER TABLE customers ALTER COLUMN extra DROP DEFAULT',
+      repair: 'ALTER TABLE customers DROP COLUMN extra',
+      says: 'columna adicional no admitida: extra (hijo)',
+    ),
+    'una columna generada de más': (
+      change:
+          'ALTER TABLE customers ADD COLUMN extra INT '
+          'GENERATED ALWAYS AS (100 / points) STORED',
+      repair: 'ALTER TABLE customers DROP COLUMN extra',
+      says: 'columna adicional no admitida: extra (integer)',
+    ),
+    'un índice de expresión de más': (
+      change: 'CREATE INDEX extra ON customers ((100 / points))',
+      repair: 'DROP INDEX extra',
+      says: 'customers: índice adicional no admitido extra (expresión)',
+    ),
+    'un índice parcial de más': (
+      change: 'CREATE INDEX extra ON customers (name) WHERE 100 / points > 0',
+      repair: 'DROP INDEX extra',
+      says: 'customers: índice adicional no admitido extra (name)',
+    ),
     'una regla': (
       change: 'CREATE RULE ignora AS ON INSERT TO customers DO INSTEAD NOTHING',
       repair: 'DROP RULE ignora ON customers',
@@ -257,7 +290,7 @@ void main() {
           "ALTER TABLE customers ADD COLUMN extra obligatorio DEFAULT 'a'; "
           'ALTER TABLE customers ALTER COLUMN extra DROP DEFAULT',
       repair: 'ALTER TABLE customers DROP COLUMN extra',
-      says: 'columna adicional obligatoria sin valor por defecto: extra',
+      says: 'columna adicional no admitida: extra',
     ),
     'otra intercalación': (
       change: 'ALTER TABLE customers ALTER COLUMN name TYPE TEXT COLLATE "C"',
@@ -309,6 +342,8 @@ void main() {
       ALTER TABLE customers ADD COLUMN notas TEXT;
       ALTER TABLE customers ADD COLUMN revisado BOOLEAN NOT NULL DEFAULT false;
       CREATE INDEX extra ON customers(name);
+      ALTER TABLE customers ADD COLUMN orden INT
+        GENERATED ALWAYS AS IDENTITY;
       CREATE TABLE local (id INT);
     ''');
 
@@ -445,6 +480,67 @@ void main() {
       ),
     );
   });
+
+  test('el dominio que rechaza vacíos hace fallar el alta de la app', () async {
+    final db = await freshDatabase();
+    await applyByHand(db, firstThree);
+    await seed(db);
+    await sql(
+      db,
+      'CREATE DOMAIN lleno AS TEXT CHECK (VALUE IS NOT NULL); '
+      "ALTER TABLE customers ADD COLUMN extra lleno DEFAULT 'a'; "
+      'ALTER TABLE customers ALTER COLUMN extra DROP DEFAULT',
+    );
+
+    // Las columnas que envía `CustomerService.create`.
+    await expectLater(
+      sql(
+        db,
+        'INSERT INTO customers (id, tenant_id, name, phone) VALUES '
+        "(gen_random_uuid(), '10000000-0000-0000-0000-000000000001', "
+        "'Otro', NULL)",
+      ),
+      throwsA(isA<ServerException>().having((e) => e.code, 'code', '23514')),
+    );
+    await expectLater(
+      Migrator(directory: migrations).run(db),
+      throwsA(isA<SchemaMismatchException>()),
+    );
+    expect(await recorded(db), isEmpty);
+  });
+
+  test(
+    'distingue un disparador con el mismo nombre y otra definición',
+    () async {
+      final copy = Directory.systemTemp.createTempSync('nlp_migrations_');
+      addTearDown(() => copy.deleteSync(recursive: true));
+      File('${copy.path}/001_a.sql').writeAsStringSync(r'''
+      CREATE TABLE a (id INT);
+      CREATE FUNCTION nada() RETURNS trigger LANGUAGE plpgsql
+        AS $$ BEGIN RETURN NEW; END $$;
+      CREATE TRIGGER propio BEFORE INSERT ON a
+        FOR EACH ROW EXECUTE FUNCTION nada();
+    ''');
+      final db = await freshDatabase();
+      await Migrator(directory: copy).run(db);
+      await sql(
+        db,
+        'DROP TRIGGER propio ON a; CREATE TRIGGER propio BEFORE INSERT ON a '
+        'FOR EACH ROW WHEN (NEW.id > 100) EXECUTE FUNCTION nada()',
+      );
+
+      await expectLater(
+        Migrator(directory: copy).run(db),
+        throwsA(
+          isA<SchemaMismatchException>().having(
+            (e) => e.differences,
+            'diferencias',
+            ['a: el disparador propio es distinto'],
+          ),
+        ),
+      );
+    },
+  );
 
   test('rechaza una tabla particionada', () async {
     final db = await freshDatabase();

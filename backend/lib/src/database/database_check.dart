@@ -2,12 +2,17 @@ import 'dart:io';
 
 import 'package:postgres/postgres.dart';
 
+import 'package:backend/src/database/schema_check.dart';
+import 'package:backend/src/database/schema_location.dart';
+
 enum MigrationState { recorded, pending, changed }
 
 class DatabaseStatus {
   const DatabaseStatus({
     required this.serverVersion,
     required this.database,
+    required this.schema,
+    required this.warning,
     required this.hasRegistry,
     required this.migrations,
   });
@@ -15,7 +20,13 @@ class DatabaseStatus {
   final String serverVersion;
   final String database;
 
-  /// Si existe la tabla `schema_migrations`.
+  /// Primer esquema de `search_path`: el único que se consulta.
+  final String schema;
+
+  /// Los datos parecen estar en otro esquema.
+  final SchemaElsewhereException? warning;
+
+  /// Si [schema] tiene la tabla `schema_migrations`.
   final bool hasRegistry;
   final Map<String, MigrationState> migrations;
 }
@@ -31,9 +42,15 @@ Future<DatabaseStatus> checkDatabase(
   await connection.execute(
     'SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY',
   );
+  final warning = await findSchemaElsewhere(connection);
+  // Falla con un mensaje claro si no hay esquema.
+  final (:name, :registry) = await currentSchema(connection);
   final row = (await connection.execute(
-    "SELECT current_setting('server_version'), current_database(), "
-    "to_regclass('schema_migrations') IS NOT NULL",
+    Sql.named(
+      "SELECT current_setting('server_version'), current_database(), "
+      'to_regclass(@registry) IS NOT NULL',
+    ),
+    parameters: {'registry': registry},
   )).first;
   final hasRegistry = row[2]! as bool;
 
@@ -51,7 +68,7 @@ Future<DatabaseStatus> checkDatabase(
     if (hasRegistry) {
       final found = await connection.execute(
         Sql.named(
-          'SELECT checksum = md5(@sql) FROM schema_migrations '
+          'SELECT checksum = md5(@sql) FROM $registry '
           'WHERE version = @version',
         ),
         parameters: {
@@ -70,6 +87,8 @@ Future<DatabaseStatus> checkDatabase(
   return DatabaseStatus(
     serverVersion: row[0]! as String,
     database: row[1]! as String,
+    schema: name,
+    warning: warning,
     hasRegistry: hasRegistry,
     migrations: migrations,
   );

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:postgres/postgres.dart';
 
 import 'package:backend/src/database/schema_check.dart';
+import 'package:backend/src/database/schema_location.dart';
 
 /// Resultado de una ejecución del migrador.
 class MigrationReport {
@@ -76,18 +77,20 @@ class Migrator {
       };
       // Antes de escribir: con otro `search_path` se crearían tablas vacías y
       // los datos quedarían ocultos.
-      await _checkSchema(connection);
+      final elsewhere = await findSchemaElsewhere(connection);
+      if (elsewhere != null) throw elsewhere;
+      final registry = (await currentSchema(connection)).registry;
 
       final hasRegistry =
           (await connection.execute(
-                "SELECT to_regclass(format('%I.schema_migrations', current_schema())) "
-                'IS NOT NULL',
+                Sql.named('SELECT to_regclass(@registry) IS NOT NULL'),
+                parameters: {'registry': registry},
               )).first[0]!
               as bool;
       final recorded = {
         if (hasRegistry)
           for (final row in await connection.execute(
-            'SELECT version FROM schema_migrations',
+            'SELECT version FROM $registry',
           ))
             row[0]! as String,
       };
@@ -96,7 +99,7 @@ class Migrator {
         if (recorded.contains(version)) {
           final previous = await connection.execute(
             Sql.named(
-              'SELECT checksum = md5(@sql) FROM schema_migrations '
+              'SELECT checksum = md5(@sql) FROM $registry '
               'WHERE version = @version',
             ),
             parameters: {'sql': sql, 'version': version},
@@ -134,7 +137,7 @@ class Migrator {
           }
           // En la misma transacción: un archivo rechazado no deja ni la tabla.
           await tx.execute('''
-            CREATE TABLE IF NOT EXISTS schema_migrations (
+            CREATE TABLE IF NOT EXISTS $registry (
               version    TEXT PRIMARY KEY,
               checksum   TEXT NOT NULL,
               applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -142,7 +145,7 @@ class Migrator {
           ''');
           await tx.execute(
             Sql.named(
-              'INSERT INTO schema_migrations (version, checksum) '
+              'INSERT INTO $registry (version, checksum) '
               'VALUES (@version, md5(@sql))',
             ),
             parameters: {'version': version, 'sql': sql},
@@ -174,56 +177,6 @@ class Migrator {
       alreadyApplied: alreadyApplied,
       skippedDemo: skippedDemo,
     );
-  }
-
-  /// Falla si los datos están en un esquema distinto del primero de
-  /// `search_path`, que es donde se crearía o se usaría todo. Un esquema tiene
-  /// la base de la app si tiene las tablas `tenants` y `users`.
-  static Future<void> _checkSchema(Connection connection) async {
-    final rows = await connection.execute('''
-      SELECT n.nspname::text,
-             n.nspname IS NOT DISTINCT FROM current_schema(),
-             current_schema()::text,
-             format('%I.tenants', n.nspname),
-             has_schema_privilege(n.oid, 'USAGE')
-               AND has_table_privilege(t.oid, 'SELECT')
-      FROM pg_namespace n
-      JOIN pg_class t ON t.relnamespace = n.oid
-        AND t.relname = 'tenants' AND t.relkind IN ('r', 'p')
-      JOIN pg_class u ON u.relnamespace = n.oid
-        AND u.relname = 'users' AND u.relkind IN ('r', 'p')
-      WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
-      ORDER BY 1
-    ''');
-    final others = rows.where((row) => !(row[1]! as bool)).toList();
-    if (others.isEmpty) return;
-
-    final current = rows.where((row) => row[1]! as bool).firstOrNull;
-    if (current == null) {
-      final path = await connection.execute('SELECT current_schema()::text');
-      throw SchemaElsewhereException(
-        others.first[0]! as String,
-        path.first[0] as String?,
-      );
-    }
-
-    // Con las tablas en los dos, solo delata un problema que aquí no haya
-    // negocios y en el otro sí: una versión anterior pudo dejarlo así.
-    Future<bool> hasRows(ResultRow row) async =>
-        (await connection.execute(
-              'SELECT EXISTS (SELECT 1 FROM ${row[3]! as String})',
-            )).first[0]!
-            as bool;
-    if (!(current[4]! as bool) || await hasRows(current)) return;
-    for (final other in others.where((row) => row[4]! as bool)) {
-      if (await hasRows(other)) {
-        throw SchemaElsewhereException(
-          other[0]! as String,
-          current[0]! as String,
-          currentIsEmpty: true,
-        );
-      }
-    }
   }
 
   /// Compara con los archivos que cumplen [isIncluded]; los demás solo se

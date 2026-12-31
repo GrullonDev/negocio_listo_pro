@@ -36,9 +36,12 @@ Future<void> main() async {
       ..writeln('  PostgreSQL ${status.serverVersion}')
       ..writeln(
         '  Base: ${status.database} en ${Env.databaseHost}:${Env.databasePort}',
-      );
+      )
+      ..writeln('  Esquema: ${status.schema}');
     if (!status.hasRegistry) {
-      stdout.writeln('  No existe schema_migrations: nada registrado todavía.');
+      stdout.writeln(
+        '  No existe schema_migrations en ese esquema: nada registrado ahí.',
+      );
     }
     for (final MapEntry(key: version, value: state)
         in status.migrations.entries) {
@@ -49,6 +52,16 @@ Future<void> main() async {
       };
       stdout.writeln('  $label  $version');
     }
+    final warning = status.warning;
+    if (warning != null) {
+      stdout.writeln(
+        'Aviso: ${warning.problem} Ajuste search_path antes de migrar.',
+      );
+    }
+  } on StateError catch (error) {
+    // Mensaje propio: no hay esquema.
+    stderr.writeln(error.message);
+    exitCode = 1;
   } on Exception catch (error) {
     // Sin el detalle: podría incluir datos de la conexión.
     final code = error is ServerException ? ', código ${error.code}' : '';

@@ -36,17 +36,20 @@ class SchemaElsewhereException implements Exception {
   /// El primer esquema ya tiene las tablas, pero ningún negocio.
   final bool currentIsEmpty;
 
-  @override
-  String toString() {
+  /// Qué ocurre, sin decir qué hizo la herramienta.
+  String get problem {
     final first = current == null ? 'un esquema que no existe' : '"$current"';
-    final problem = currentIsEmpty
+    return currentIsEmpty
         ? 'El esquema "$schema" tiene negocios y $first, que search_path pone '
               'primero, tiene las tablas sin ninguno: se usarían las vacías.'
         : 'La base ya tiene tablas en el esquema "$schema", pero search_path '
               'pone primero $first: se crearían tablas vacías allí.';
-    return '$problem No se cambió nada. Ajuste el search_path del usuario o de '
-        'la base para que "$schema" vaya primero.';
   }
+
+  @override
+  String toString() =>
+      '$problem No se cambió nada. Ajuste el search_path del usuario o de la '
+      'base para que "$schema" vaya primero.';
 }
 
 typedef _Column = ({
@@ -68,13 +71,21 @@ class _Table {
   /// de la base real solo se muestran el nombre, el tipo y las columnas.
   final constraints = <String, ({bool validated, String label})>{};
   final indexes =
-      <({String definition, bool usable, bool ownIndex, String label})>[];
+      <
+        ({
+          String definition,
+          bool usable,
+          bool ownIndex,
+          bool plain,
+          String label,
+        })
+      >[];
 
-  /// Disparadores propios por nombre, con su `tgenabled`.
-  final triggers = <String, String>{};
+  /// Disparadores propios por nombre. La definición no se muestra.
+  final triggers = <String, ({String enabled, String definition})>{};
 
-  /// Columnas que no admiten quedar vacías por su dominio.
-  final requiredByDomain = <String>{};
+  /// Columnas de un tipo dominio, que puede rechazar un valor vacío.
+  final domainColumns = <String>{};
 
   /// Características que cambian qué se guarda o quién lo ve.
   final traits = <String>{};
@@ -138,7 +149,7 @@ Future<Map<String, _Table>> _readSchema(TxSession tx, String schema) async {
            format_type(a.atttypid, a.atttypmod), a.attnotnull,
            pg_get_expr(d.adbin, d.adrelid),
            a.attidentity::text, a.attgenerated::text, co.collname::text,
-           t.typnotnull AND t.typdefault IS NULL,
+           t.typtype = 'd',
            c.relpersistence = 'u', c.relrowsecurity, c.relforcerowsecurity
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -162,7 +173,7 @@ Future<Map<String, _Table>> _readSchema(TxSession tx, String schema) async {
       generated: row[7]! as String,
       collation: row[8] as String?,
     );
-    if (row[9]! as bool) table.requiredByDomain.add(row[2]! as String);
+    if (row[9]! as bool) table.domainColumns.add(row[2]! as String);
     if (row[10]! as bool) table.traits.add('tabla UNLOGGED');
     if (row[11]! as bool) table.traits.add('seguridad por filas activada');
     if (row[12]! as bool) table.traits.add('seguridad por filas forzada');
@@ -196,14 +207,18 @@ Future<Map<String, _Table>> _readSchema(TxSession tx, String schema) async {
   }
 
   final triggers = await query('''
-    SELECT c.relname::text, g.tgname::text, g.tgenabled::text
+    SELECT c.relname::text, g.tgname::text, g.tgenabled::text,
+           pg_get_triggerdef(g.oid, true)
     FROM pg_trigger g
     JOIN pg_class c ON c.oid = g.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = @schema AND NOT g.tgisinternal
   ''');
   for (final row in triggers) {
-    tables[row[0]! as String]?.triggers[row[1]! as String] = row[2]! as String;
+    tables[row[0]! as String]?.triggers[row[1]! as String] = (
+      enabled: row[2]! as String,
+      definition: row[3]! as String,
+    );
   }
 
   final constraints = await query('''
@@ -247,7 +262,8 @@ Future<Map<String, _Table>> _readSchema(TxSession tx, String schema) async {
             FROM unnest(x.indkey::int2[]) WITH ORDINALITY u(attnum, position)
             LEFT JOIN pg_attribute a
               ON a.attrelid = x.indrelid AND a.attnum = u.attnum
-            WHERE u.position <= x.indnkeyatts)
+            WHERE u.position <= x.indnkeyatts),
+           x.indexprs IS NULL AND x.indpred IS NULL
     FROM pg_index x
     JOIN pg_class c ON c.oid = x.indrelid
     JOIN pg_class i ON i.oid = x.indexrelid
@@ -264,6 +280,7 @@ Future<Map<String, _Table>> _readSchema(TxSession tx, String schema) async {
       usable: row[2]! as bool,
       ownIndex: row[3]! as bool,
       label: '${row[4]} (${row[5]})',
+      plain: row[6]! as bool,
     ));
   }
   return tables;
@@ -318,18 +335,22 @@ List<String> _differences({
       }
     }
 
-    // De más: solo importa lo que puede hacer rechazar escrituras válidas.
+    // De más: en columnas e índices solo se admite lo que no puede hacer
+    // rechazar escrituras válidas; lo desconocido se informa.
     for (final MapEntry(key: column, value: extra) in real.columns.entries) {
       if (table.columns.containsKey(column) ||
           complete.columns.containsKey(column)) {
         continue;
       }
-      if ((extra.notNull || real.requiredByDomain.contains(column)) &&
-          extra.fallback == null &&
-          extra.identity.isEmpty &&
-          extra.generated.isEmpty) {
+      final accepted =
+          !real.domainColumns.contains(column) &&
+          extra.generated.isEmpty &&
+          (!extra.notNull ||
+              extra.fallback != null ||
+              extra.identity.isNotEmpty);
+      if (!accepted) {
         found.add(
-          '$name: columna adicional obligatoria sin valor por defecto: $column',
+          '$name: columna adicional no admitida: $column (${extra.type})',
         );
       }
     }
@@ -338,15 +359,20 @@ List<String> _differences({
         found.add('$name: $trait');
       }
     }
-    for (final trigger in table.triggers.keys) {
-      if (!complete.triggers.containsKey(trigger)) continue;
-      if (!const ['O', 'A'].contains(real.triggers[trigger])) {
+    for (final MapEntry(key: trigger, value: wanted)
+        in table.triggers.entries) {
+      final later = complete.triggers[trigger];
+      if (later == null) continue;
+      final current = real.triggers[trigger];
+      if (current == null || !const ['O', 'A'].contains(current.enabled)) {
         found.add('$name: falta el disparador $trigger o está desactivado');
+      } else if (current.definition != wanted.definition &&
+          current.definition != later.definition) {
+        found.add('$name: el disparador $trigger es distinto');
       }
     }
-    for (final MapEntry(key: trigger, value: enabled)
-        in real.triggers.entries) {
-      if (enabled != 'D' &&
+    for (final MapEntry(key: trigger, value: extra) in real.triggers.entries) {
+      if (extra.enabled != 'D' &&
           !table.triggers.containsKey(trigger) &&
           !complete.triggers.containsKey(trigger)) {
         found.add('$name: disparador adicional $trigger');
@@ -360,11 +386,15 @@ List<String> _differences({
       }
     }
     for (final index in real.indexes) {
-      if (index.ownIndex &&
-          index.definition.startsWith('UNIQUE ') &&
-          !table.hasIndex(index.definition) &&
-          !complete.hasIndex(index.definition)) {
+      if (!index.ownIndex ||
+          table.hasIndex(index.definition) ||
+          complete.hasIndex(index.definition)) {
+        continue;
+      }
+      if (index.definition.startsWith('UNIQUE ')) {
         found.add('$name: índice único adicional ${index.label}');
+      } else if (!index.plain) {
+        found.add('$name: índice adicional no admitido ${index.label}');
       }
     }
   }

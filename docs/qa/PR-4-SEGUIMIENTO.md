@@ -11,7 +11,8 @@
 - Las herramientas de `tool/` exigen `DATABASE_HOST`, `DATABASE_PORT` y `DATABASE_NAME`, y muestran el destino.
 - `migrate.dart` informa los errores con el archivo y el código SQLSTATE, sin traza ni texto del servidor.
 - El migrador se detiene sin cambiar nada si `tenants` y `users` están en otro esquema de `search_path`, también cuando hay un juego vacío delante de otro con negocios. Un archivo rechazado tampoco deja `schema_migrations`.
-- La comparación rechaza además tablas `UNLOGGED` o particionadas, herencia, seguridad por filas, reglas, disparadores de más activos, claves foráneas desactivadas, dominios obligatorios en columnas de más y otra intercalación.
+- La comparación rechaza además tablas `UNLOGGED` o particionadas, herencia, seguridad por filas, reglas, disparadores de más activos o distintos, claves foráneas desactivadas y otra intercalación. Añadidos a mano solo admite columnas que no sean de dominio ni generadas y no obliguen a dar un valor, e índices no únicos sobre columnas.
+- `check_database.dart` solo consulta el primer esquema de `search_path`, lo muestra y avisa si los datos están en otro.
 - Las diferencias no muestran expresiones de la base real, solo nombres, tipos y columnas.
 - Si falla la creación de un volumen, la herramienta avisa de que puede existir.
 - El migrador compara el esquema antes de registrar cada archivo y también cuando no hay nada pendiente.
@@ -24,10 +25,10 @@ macOS, Flutter 3.50.0 / Dart 3.14.0, PostgreSQL 16 desechable en contenedor, sol
 
 | Comprobación | Pasan | Fallan | Omitidas |
 |---|---|---|---|
-| Backend | 185 | 0 | 10 |
+| Backend | 197 | 0 | 10 |
 | App | 55 | 0 | 4 |
 
-- 69 pruebas nuevas en el backend y 7 en la app. La app no cambió desde sus cifras.
+- 81 pruebas nuevas en el backend y 7 en la app. La app no cambió desde sus cifras.
 - `dart analyze` y `flutter analyze`: sin hallazgos.
 - `build_runner` no cambia el código generado.
 - Protecciones retiradas a propósito, todas detectadas: solo lectura, destino y puerto explícitos, comparación del esquema, revisión de lo registrado, cada comprobación añadida, otro esquema, registro dentro de la transacción, mensajes de error, confirmación del volumen y el ajuste del título (falla con texto x2.0).
@@ -39,10 +40,12 @@ macOS, Flutter 3.50.0 / Dart 3.14.0, PostgreSQL 16 desechable en contenedor, sol
 
 - El migrador necesita permiso `CREATE` en la base, también sin nada pendiente.
 - La comparación no revisa permisos (`GRANT`), propietarios ni datos. Una restricción o índice único añadido a mano se informa como diferencia.
-- De los dominios obligatorios solo se mira el directo, no uno basado en otro.
+- No se detecta un valor por defecto que falle al ejecutarse ni tablas propias con claves foráneas hacia las de la app. Un índice adicional sobre texto muy largo puede rechazarlo.
+- No se comparan publicaciones ni el cuerpo de las funciones de disparador.
+- La detección de otro esquema solo mira `tenants` y `users`: otras tablas repartidas entre esquemas no se detectan.
 - La detección de otro esquema reconoce `tenants` y `users` juntas: otra aplicación con esas tablas en la misma base bloquea una instalación nueva hasta separarlas.
 - Con las tablas en dos esquemas y negocios en ambos, se usa el primero sin avisar. Si el usuario no puede leer el otro, tampoco se detecta.
-- Una restricción de más que repite otra también se informa.
+- Una restricción de más se informa si su definición difiere de las esperadas, aunque exija lo mismo; una idéntica no.
 - Volver a una versión anterior: ver `backend/README.md`.
 
 ## No comprobado

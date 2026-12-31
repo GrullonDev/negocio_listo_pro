@@ -99,8 +99,9 @@ El volumen anterior se llama según la carpeta desde la que se arrancó
    solo el contenedor anterior (`podman rm -f negociolisto-db`, **sin** `-v`).
    Los datos siguen en el volumen.
 
-Si después `migrate.dart` se detiene por diferencias o por tablas en otro
-esquema, no cambia nada: ver
+Si después `migrate.dart` se detiene por diferencias, el archivo que falla no
+cambia nada, pero los anteriores de esa misma ejecución quedan aplicados. Si se
+detiene porque las tablas están en otro esquema, no cambia nada. Ver
 [backend/README.md](../backend/README.md#base-de-datos-y-migraciones).
 
 Si `--create` se niega porque detecta volúmenes `_pgdata` de otros proyectos,

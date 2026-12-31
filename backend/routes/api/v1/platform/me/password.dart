@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:dart_frog/dart_frog.dart';
 
 import 'package:backend/src/common/json_response.dart';
+import 'package:backend/src/platform/platform_admin_policy.dart';
 import 'package:backend/src/platform/platform_auth_service.dart';
 import 'package:backend/src/platform/platform_jwt.dart';
 
@@ -21,16 +22,17 @@ Future<Response> onRequest(RequestContext context) async {
     return jsonError('current_password y new_password son requeridos');
   }
 
-  if (newPassword.length < 8) {
-    return jsonError('La contraseña debe tener al menos 8 caracteres');
-  }
-
   final service = context.read<PlatformAuthService>();
-  final ok = await service.changePassword(
-    userId: jwt.userId,
-    currentPassword: currentPassword,
-    newPassword: newPassword,
-  );
+  final bool ok;
+  try {
+    ok = await service.changePassword(
+      userId: jwt.userId,
+      currentPassword: currentPassword,
+      newPassword: newPassword,
+    );
+  } on PlatformAdminException catch (error) {
+    return jsonError(error.message);
+  }
 
   if (!ok) return jsonUnauthorized('Contraseña actual incorrecta');
 

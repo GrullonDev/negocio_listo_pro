@@ -7,7 +7,6 @@ import 'package:backend/src/bookings/booking_service.dart';
 import 'package:backend/src/coupons/coupon_service.dart';
 import 'package:backend/src/customers/customer_service.dart';
 import 'package:backend/src/database/database.dart';
-import 'package:backend/src/platform/bootstrap_service.dart';
 import 'package:backend/src/platform/platform_auth_service.dart';
 import 'package:backend/src/platform/platform_service.dart';
 import 'package:backend/src/transactions/transaction_service.dart';
@@ -24,10 +23,7 @@ Future<void> _ensureInitialized() {
 }
 
 /// `main.dart` ya cargó y validó la configuración antes de abrir el puerto.
-Future<void> _initialize() async {
-  await Database.init();
-  await const BootstrapService().run();
-}
+Future<void> _initialize() => Database.init();
 
 Handler middleware(Handler handler) {
   return handler

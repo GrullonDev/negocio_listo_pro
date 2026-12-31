@@ -11,6 +11,7 @@ backend/
 │   ├── database/      # Pool de conexiones PostgreSQL
 │   ├── common/        # Helpers JSON y validación
 │   ├── auth/          # JWT, bcrypt, servicio de autenticación
+│   ├── platform/      # Administración de la plataforma
 │   ├── transactions/  # Servicio de transacciones financieras
 │   ├── bookings/      # Servicio de citas
 │   ├── customers/     # Servicio de clientes y puntos
@@ -88,6 +89,92 @@ instalación arrancó sin `JWT_SECRET` propio (usó un valor público).
 Rotar invalida de inmediato todas las sesiones, de negocio y de plataforma: los
 usuarios deben volver a entrar. No cambia contraseñas ni datos. No hay periodo
 de convivencia entre dos secretos.
+
+## Administrador de plataforma
+
+Al arrancar, el servidor no crea, reactiva ni modifica administradores, y funciona
+aunque no haya ninguno. Quien opera el servidor los gestiona a mano, desde `backend/`, con
+la misma configuración de base de datos que las migraciones:
+
+```
+dart run tool/platform_admin.dart create --name "Nombre" --email persona@empresa.com
+dart run tool/platform_admin.dart reset-password --email persona@empresa.com
+dart run tool/platform_admin.dart reset-password --id <id de platform_users>
+```
+
+- La contraseña se pide por teclado sin mostrarla. No se admite como argumento ni
+  se lee de `.env`. Si la entrada no es una terminal, se toma de su primera línea.
+- Requisitos: de 12 caracteres a 72 bytes, sin textos de ejemplo o muy comunes,
+  sin el usuario del correo y sin repeticiones. Use un gestor de contraseñas.
+- `create` solo sirve para la primera cuenta: se niega si ya existe alguna, aunque
+  esté desactivada. Dos altas simultáneas crean una sola.
+- El correo de la cuenta nueva debe tener un formato estándar, sin caracteres
+  acentuados.
+- `reset-password` cambia la contraseña, retira la marca `must_change_password` y
+  actualiza `updated_at`; no toca el correo ni el estado: una cuenta desactivada
+  sigue desactivada. Use `--id` si el correo guardado está vacío, tiene espacios
+  alrededor o se repite; después hay que corregirlo (ver la recuperación).
+- Ambas quedan en `platform_audit_logs`, sin la contraseña.
+  La cuenta afectada figura también como autora: anote aparte quién la ejecutó.
+- Si interrumpe la petición de contraseña con `Ctrl+C` y la terminal deja de
+  mostrar lo que escribe, ejecute `stty echo` (macOS y Linux).
+- Código de salida: 0 si se hizo, 1 si se rechazó, 64 si faltan argumentos.
+
+`BOOTSTRAP_SUPER_ADMIN` y `SUPER_ADMIN_*` ya no se usan. Si siguen definidas, el
+servidor avisa con sus nombres: bórrelas, porque contienen una contraseña.
+
+### Rotar la contraseña
+
+Con la sesión iniciada, `PATCH /api/v1/platform/me/password` con
+`current_password` y `new_password` (mismos requisitos). Si no se conoce la
+actual, use `reset-password`.
+
+### Recuperar una instalación existente
+
+Las contraseñas que este proyecto publicó como valor por defecto o de ejemplo se
+consideran divulgadas. El servidor rechaza el acceso con ellas como si fueran
+incorrectas y lo anota en su registro, pero **no cambia la cuenta**. Tampoco
+permite cambiarlas con una sesión ya abierta. Siga este procedimiento; hágalo
+también si no sabe qué contraseña tiene la cuenta, si se generó sola en el primer
+arranque (quedó en el registro) o si pudo verse:
+
+1. Obtenga la autorización de quien responde por la instalación y haga una copia
+   de la base.
+2. Localice las cuentas:
+   `SELECT id, email, is_active, created_at FROM platform_users;`
+3. Ejecute `reset-password` para cada cuenta activa que deba seguir. Si su correo
+   está vacío, tiene espacios alrededor o se repite sin contar mayúsculas, la
+   pantalla de acceso no puede usarlo. Con la misma autorización, asígnele uno
+   válido y sin usar:
+
+   ```sql
+   UPDATE platform_users
+   SET email = lower(btrim('nuevo@empresa.com')), updated_at = now()
+   WHERE id = '<id>' AND NOT EXISTS (
+     SELECT 1 FROM platform_users
+     WHERE lower(btrim(email)) = lower(btrim('nuevo@empresa.com'))
+       AND id <> '<id>');
+   ```
+
+   Debe responder `UPDATE 1`; con `UPDATE 0` no cambió nada: revise el id y elija
+   otro correo. Compruebe que cada cuenta activa recuperada puede entrar.
+4. Desactive las que no reconozca, sin borrarlas:
+   `UPDATE platform_users SET is_active = false, updated_at = now() WHERE id = '…';`
+5. Rote `JWT_SECRET` y reinicie (ver arriba); si puede, ya al actualizar. Hasta
+   que caduque (`JWT_ACCESS_EXPIRY_MINUTES`), un token anterior sigue valiendo y
+   permite cambiar la contraseña de la cuenta a quien la conozca, salvo que sea
+   una de las publicadas.
+6. Revise `platform_audit_logs`, los negocios y sus usuarios por si hubo accesos
+   ajenos. Cambiar la contraseña no deshace lo que alguien hiciera antes.
+7. Borre las variables retiradas de `.env` y los registros con contraseñas.
+
+Si solo queda una cuenta desactivada, reactivarla es una decisión explícita, y
+siempre **después** de cambiar su contraseña: al revés, la anterior volvería a
+servir entretanto. Ejecute `reset-password` y, solo si termina con código 0:
+`UPDATE platform_users SET is_active = true, updated_at = now() WHERE id = '…';`
+Corrija antes su correo si hace falta (paso 3) y compruebe que puede entrar.
+Los tokens anteriores que no hayan caducado también volverían a servir: rote antes
+`JWT_SECRET` (paso 5).
 
 ## Pruebas de integración
 

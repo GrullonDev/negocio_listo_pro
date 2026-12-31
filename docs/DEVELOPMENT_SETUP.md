@@ -30,7 +30,7 @@ if (-not (Test-Path backend\.env)) {
     -join ($bytes | ForEach-Object { $_.ToString('x2') })
   }
   Get-Content backend\.env.example | ForEach-Object {
-    if ($_ -match '^(DATABASE_PASSWORD|JWT_SECRET|SUPER_ADMIN_PASSWORD)=') {
+    if ($_ -match '^(DATABASE_PASSWORD|JWT_SECRET)=') {
       "$($Matches[1])=$(New-Secret)"
     } else { $_ }
   } | Set-Content backend\.env -Encoding ascii
@@ -60,9 +60,16 @@ cd backend
 dart pub get
 dart run tool/migrate.dart --seed-demo     # sin --seed-demo: sin datos demo
 
-# 4. Backend (terminal interactiva; queda en primer plano)
+# 4. Solo la primera vez: administrador de plataforma (pide la contraseña)
+dart run tool/platform_admin.dart create --name "Tu nombre" --email tu@correo.com
+
+# 5. Backend (terminal interactiva; queda en primer plano)
 dart_frog dev
 ```
+
+Si tu `backend\.env` es anterior, borra de él `BOOTSTRAP_SUPER_ADMIN` y
+`SUPER_ADMIN_*`: ya no se usan. Rotación y recuperación en
+[backend/README.md](../backend/README.md#administrador-de-plataforma).
 
 Si `dart_frog dev` no funciona en la terminal (necesita una interactiva):
 

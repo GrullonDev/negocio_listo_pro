@@ -6,7 +6,9 @@ import 'package:dotenv/dotenv.dart';
 import 'package:postgres/postgres.dart';
 import 'package:test/test.dart';
 
+import 'package:backend/src/auth/password_service.dart';
 import 'package:backend/src/database/migrator.dart';
+import 'package:backend/src/platform/platform_admin_provisioner.dart';
 
 import 'support/test_database.dart';
 import 'support/test_server.dart';
@@ -28,13 +30,13 @@ void main() {
       directory: Directory('migrations'),
       includeDemoData: true,
     ).run(connection);
+    await PlatformAdminProvisioner(connection).createFirst(
+      name: 'Operaciones',
+      email: 'ops@example.test',
+      password: adminPassword,
+    );
     await connection.close();
-    environment = {
-      ...database.environment,
-      'JWT_SECRET': jwtSecret,
-      'SUPER_ADMIN_EMAIL': 'ops@example.test',
-      'SUPER_ADMIN_PASSWORD': adminPassword,
-    };
+    environment = {...database.environment, 'JWT_SECRET': jwtSecret};
     server = await TestServer.start(environment);
   });
 
@@ -394,7 +396,6 @@ void main() {
       final other = await TestServer.start({
         ...environment,
         ...late.environment,
-        'BOOTSTRAP_SUPER_ADMIN': 'false',
       });
       addTearDown(late.drop);
       addTearDown(other.stop);
@@ -411,6 +412,311 @@ void main() {
         body: {'email': 'nadie@example.test', 'password': 'x'},
       );
       expect(login.status, 401, reason: login.body);
+    });
+  });
+
+  group('administradores de plataforma', () {
+    const published = 'admin123';
+    const retired = {
+      'BOOTSTRAP_SUPER_ADMIN': 'true',
+      'SUPER_ADMIN_NAME': 'Global Administrator',
+      'SUPER_ADMIN_EMAIL': 'admin@admin.com',
+      'SUPER_ADMIN_PASSWORD': published,
+    };
+    late TestDatabase own;
+    late Connection db;
+
+    setUp(() async {
+      own = TestDatabase.reserve();
+      await own.create();
+      db = await own.connect();
+      await Migrator(directory: Directory('migrations')).run(db);
+    });
+
+    tearDown(() async {
+      await db.close();
+      await own.drop();
+    });
+
+    Future<TestServer> startOwn([Map<String, String> extra = const {}]) async {
+      final other = await TestServer.start({
+        ...environment,
+        ...own.environment,
+        ...extra,
+      });
+      addTearDown(other.stop);
+      return other;
+    }
+
+    Future<ApiResponse> login(
+      TestServer on,
+      String password, {
+      String email = 'admin@admin.com',
+    }) =>
+        on.request(
+          'POST',
+          '/api/v1/platform/auth/login',
+          body: {'email': email, 'password': password},
+        );
+
+    Future<void> insert(String password, {bool active = true}) => db.execute(
+          Sql.named('''
+            INSERT INTO platform_users (name, email, password_hash, is_active)
+            VALUES ('Previa', 'admin@admin.com', @hash, @active)
+          '''),
+          parameters: {
+            'hash': PasswordService.hash(password),
+            'active': active,
+          },
+        );
+
+    Future<List<List<Object?>>> admins() async =>
+        (await db.execute('SELECT * FROM platform_users'))
+            .map((row) => row.toList())
+            .toList();
+
+    for (final MapEntry(key: name, value: extra) in {
+      'sin variables': const <String, String>{},
+      'con las variables retiradas': retired,
+    }.entries) {
+      test('una instalación nueva no crea ninguno $name', () async {
+        final other = await startOwn(extra);
+        expect((await login(other, published)).status, 401);
+        expect(await admins(), isEmpty);
+        final logs = '${other.logs}';
+        expect(logs.contains(published), isFalse);
+        expect(logs.contains('SUPER_ADMIN_PASSWORD'), extra.isNotEmpty);
+      });
+    }
+
+    test('no recrea cuentas borradas ni reactiva desactivadas', () async {
+      await insert(randomSecret(), active: false);
+      final before = await admins();
+      final first = await startOwn(retired);
+      expect((await login(first, published)).status, 401);
+      expect(await admins(), before);
+
+      await db.execute('DELETE FROM platform_users');
+      final second = await startOwn(retired);
+      expect((await login(second, published)).status, 401);
+      expect(await admins(), isEmpty);
+    });
+
+    test('conserva una cuenta anterior aunque su clave sea corta', () async {
+      final short = randomSecret().substring(0, 8);
+      await insert(short);
+      final before = await admins();
+      final other = await startOwn(retired);
+      expect((await login(other, short)).status, 200);
+      expect(await admins(), before);
+    });
+
+    for (final password in [published, 'change_me_in_dev']) {
+      test('una clave publicada exige recuperar la cuenta', () async {
+        await insert(password);
+        final before = await admins();
+        final other = await startOwn();
+        final refused = await login(other, password);
+        final wrong = await login(other, randomSecret());
+        expect(refused.status, 401);
+        expect(refused.body, wrong.body);
+        expect(await admins(), before);
+        expect('${other.logs}'.contains('reset-password'), isTrue);
+        expect('${other.logs}'.contains(password), isFalse);
+
+        final fresh = randomSecret();
+        await PlatformAdminProvisioner(db)
+            .resetPassword(email: 'admin@admin.com', password: fresh);
+        expect((await login(other, fresh)).status, 200);
+        expect((await login(other, password)).status, 401);
+        expect('${other.logs}'.contains(fresh), isFalse);
+      });
+    }
+
+    // Ejecuta la corrección del correo tal como está escrita en el README.
+    for (final unusable in ['', '  ', 'ADMIN@admin.com']) {
+      test('se recupera el acceso con el correo "$unusable"', () async {
+        final sibling = randomSecret();
+        await insert(sibling);
+        final id = (await db.execute(
+          Sql.named('''
+            INSERT INTO platform_users (name, email, password_hash)
+            VALUES ('Antigua', @email, @hash) RETURNING id
+          '''),
+          parameters: {
+            'email': unusable,
+            'hash': PasswordService.hash(published),
+          },
+        ))
+            .single[0]! as String;
+        final fresh = randomSecret();
+        await PlatformAdminProvisioner(db)
+            .resetPassword(id: id, password: fresh);
+
+        final statement = RegExp(
+          r'```sql\s+(UPDATE platform_users\s+SET email[^;]+);',
+        ).firstMatch(File('README.md').readAsStringSync())!.group(1)!;
+        Future<int> assign(String email) async => (await db.execute(
+              statement
+                  .replaceAll('<id>', id)
+                  .replaceAll('nuevo@empresa.com', email),
+            ))
+                .affectedRows;
+        for (final taken in ['admin@admin.com', ' Admin@Admin.COM ']) {
+          expect(await assign(taken), 0);
+        }
+        expect(await assign(' Nuevo@Example.TEST '), 1);
+
+        final stored = await db.execute(
+          Sql.named('SELECT email FROM platform_users WHERE id = @id'),
+          parameters: {'id': id},
+        );
+        expect(stored.single[0], 'nuevo@example.test');
+
+        final other = await startOwn();
+        final recovered =
+            await login(other, fresh, email: 'nuevo@example.test');
+        expect(recovered.status, 200);
+        expect((recovered.data['user'] as Map)['id'], id);
+        expect((await login(other, sibling)).status, 200);
+      });
+    }
+
+    test('el cambio de contraseña aplica los mismos requisitos', () async {
+      final current = randomSecret();
+      final fresh = randomSecret();
+      await insert(current);
+      final other = await startOwn();
+      final token =
+          (await login(other, current)).data['access_token'] as String;
+      Future<ApiResponse> change(String from, String to) => other.request(
+            'PATCH',
+            '/api/v1/platform/me/password',
+            token: token,
+            body: {'current_password': from, 'new_password': to},
+          );
+
+      final before = await admins();
+      for (final weak in [published, 'corta', current]) {
+        final response = await change(current, weak);
+        expect(response.status, 400);
+        expect(response.body.contains(weak), isFalse);
+      }
+      expect((await change(randomSecret(), fresh)).status, 401);
+      expect(await admins(), before);
+
+      expect((await change(current, fresh)).status, 200);
+      expect((await login(other, current)).status, 401);
+      expect((await login(other, fresh)).status, 200);
+      for (final secret in [current, fresh]) {
+        expect('${other.logs}'.contains(secret), isFalse);
+      }
+    });
+
+    test('una sesión anterior no sustituye una clave publicada', () async {
+      final current = randomSecret();
+      await insert(current);
+      final other = await startOwn();
+      final token =
+          (await login(other, current)).data['access_token'] as String;
+      for (final disclosed in [published, 'change_me_in_dev']) {
+        await db.execute(
+          Sql.named('UPDATE platform_users SET password_hash = @hash'),
+          parameters: {'hash': PasswordService.hash(disclosed)},
+        );
+        final before = await admins();
+        Future<ApiResponse> change(String from) => other.request(
+              'PATCH',
+              '/api/v1/platform/me/password',
+              token: token,
+              body: {
+                'current_password': from,
+                'new_password': randomSecret(),
+              },
+            );
+        final refused = await change(disclosed);
+        expect(refused.status, 401);
+        expect(refused.body, (await change(randomSecret())).body);
+        expect(await admins(), before);
+        expect('${other.logs}'.contains(disclosed), isFalse);
+      }
+      expect('${other.logs}'.contains('reset-password'), isTrue);
+    });
+
+    test('un cambio en curso no pisa una recuperación', () async {
+      final current = randomSecret();
+      final recovered = PasswordService.hash(randomSecret());
+      await insert(current);
+      final other = await startOwn();
+      final token =
+          (await login(other, current)).data['access_token'] as String;
+
+      // La recuperación retiene la fila hasta que el cambio la espera.
+      late Future<ApiResponse> change;
+      final observer = await own.connect();
+      addTearDown(observer.close);
+      await db.runTx((tx) async {
+        await tx.execute(
+          Sql.named('UPDATE platform_users SET password_hash = @hash'),
+          parameters: {'hash': recovered},
+        );
+        change = other.request(
+          'PATCH',
+          '/api/v1/platform/me/password',
+          token: token,
+          body: {
+            'current_password': current,
+            'new_password': randomSecret(),
+          },
+        );
+        final deadline = DateTime.now().add(const Duration(seconds: 20));
+        while (true) {
+          final waiting = await observer.execute(
+            'SELECT 1 FROM pg_stat_activity WHERE datname = '
+            "current_database() AND wait_event_type = 'Lock'",
+          );
+          if (waiting.isNotEmpty) break;
+          if (DateTime.now().isAfter(deadline)) fail('El cambio no esperó.');
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      });
+      expect((await change).status, 401);
+      final stored = await db.execute(
+        'SELECT password_hash FROM platform_users',
+      );
+      expect(stored.single[0] == recovered, isTrue);
+    });
+
+    test('sin una sesión de plataforma no se ejecuta ninguna operación',
+        () async {
+      final tenantToken = (await register())['access_token'] as String;
+      const id = '00000000-0000-0000-0000-000000000001';
+      for (final (method, path) in [
+        ('GET', 'me'),
+        ('PATCH', 'me/password'),
+        ('GET', 'dashboard'),
+        ('GET', 'audit-logs'),
+        ('GET', 'brands'),
+        ('POST', 'brands'),
+        ('PATCH', 'brands/$id'),
+        ('GET', 'tenants'),
+        ('POST', 'tenants'),
+        ('GET', 'tenants/$id'),
+        ('PATCH', 'tenants/$id'),
+        ('GET', 'tenants/$id/users'),
+        ('POST', 'tenants/$id/users'),
+        ('PATCH', 'tenants/$id/users/$id'),
+      ]) {
+        for (final token in [null, tenantToken]) {
+          final response = await server.request(
+            method,
+            '/api/v1/platform/$path',
+            token: token,
+            body: method == 'GET' ? null : <String, Object>{},
+          );
+          expect(response.status, 401, reason: '$method $path');
+        }
+      }
     });
   });
 

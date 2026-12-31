@@ -26,6 +26,14 @@ Future<HttpServer> run(Handler handler, InternetAddress ip, int port) async {
     exit(_configurationErrorExitCode);
   }
 
+  final retired = Env.retiredAdminVariables;
+  if (retired.isNotEmpty) {
+    stderr.writeln(
+      'Aviso: ${retired.join(', ')} ya no se usan. Bórrelas de la '
+      'configuración (ver backend/README.md).',
+    );
+  }
+
   final Object host =
       Platform.environment['BACKEND_HOST'] ?? InternetAddress.loopbackIPv4;
   return serve(handler, host, port);

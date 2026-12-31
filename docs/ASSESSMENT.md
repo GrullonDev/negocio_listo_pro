@@ -121,7 +121,7 @@ Complejidad: S, M, L, XL. Salvo que se indique otra cosa, las tareas están **pe
 | NLP-011 | Como equipo, quiero documentación fiel | AGENTS.md, README, guion | Sin contradicciones con el código | 006 | P2 | S |
 | NLP-012 | Como usuario, quiero leer y tocar todo en pantallas angostas | Altura visible de botones de cupones, `Expanded` en lealtad, tokens de espaciado, montos juntos, textos truncados, decidir el límite de 130 % | Sin desbordes ni texto esencial cortado a 320 y 360 dp, con pruebas | 001 | P1 | M |
 | NLP-013 | Como equipo, quiero compilaciones reproducibles | Versionar `pubspec.lock` de app y backend; `--enforce-lockfile` en CI (§11) | Un clon nuevo resuelve las mismas versiones | Autorización | P1 | S |
-| NLP-014 | Como operador, quiero un administrador sin credenciales por defecto | Sin valores en el código; alta explícita; cambiar la clave de cualquier instalación existente | El servidor no crea administradores sin configuración; ninguna instalación usa la clave publicada | 002 | P0 | S |
+| NLP-014 | Como operador, quiero un administrador sin credenciales por defecto | Sin valores en el código; alta explícita; cambiar la clave de cualquier instalación existente | El servidor no crea administradores; ninguna instalación usa la clave publicada. **Implementado, pendiente de integrar** (`qa/NLP-014.md`); falta aplicar la recuperación en las instalaciones existentes | 002 | P0 | S |
 | NLP-015 | Como sistema, quiero que nadie pueda falsificar sesiones | Secreto JWT obligatorio y largo, sin valor de reserva; rotarlo donde se usó | Sin secreto válido el backend no arranca. **Implementado, pendiente de integrar** (`qa/NLP-015.md`); falta rotar donde se usó el valor público | 002 | P0 | S |
 | NLP-016 | Como negocio, no quiero cuentas demo en mi app | Sin alta automática de cuentas; nunca en release | Una compilación release no tiene cuentas sembradas | 003 para publicar | P0 | S |
 | NLP-017 | Como negocio, no quiero datos inventados | Datos demo desactivados por defecto, solo en negocio demo, nunca en release. **NLP-018 ya lo cubre en gran parte** (ver nota) | Una instalación limpia empieza sin movimientos, citas, clientes ni cupones; comprobado en un APK release | 018 | P0 | S |
@@ -246,7 +246,7 @@ El repositorio es público y ya contiene, en su historial, valores por defecto y
 
 | Hallazgo | Corrección | Tarea |
 |---|---|---|
-| Administrador de plataforma por defecto | Quitarlo del código; cambiar la clave en la aplicación o API (editar `.env` no actualiza una cuenta existente) | NLP-014 |
+| Administrador de plataforma por defecto | Quitado del código, con alta manual (implementado, pendiente de integrar). En cada instalación existente falta seguir la recuperación de `backend/README.md`: quitar el valor del código no la corrige | NLP-014 |
 | Secreto JWT de reserva (firma sesiones de negocio y de plataforma) | Exigirlo al arrancar (implementado, pendiente de integrar) y rotarlo | NLP-015 |
 | Cuentas demo automáticas | No crearlas en release | NLP-016 |
 | Datos demo automáticos | Desactivados por defecto (hecho en NLP-018, pendiente de integrar) | NLP-017 |

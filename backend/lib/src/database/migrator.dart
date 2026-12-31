@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:postgres/postgres.dart';
 
+import 'package:backend/src/database/schema_check.dart';
+
 /// Resultado de una ejecución del migrador.
 class MigrationReport {
   const MigrationReport({
@@ -20,6 +22,10 @@ class MigrationReport {
 ///
 /// Cada archivo y su registro van en una sola transacción: o queda completo o
 /// no queda. No borra ni recrea nada.
+///
+/// Antes de registrar un archivo comprueba que el esquema resultante sea el
+/// esperado: `IF NOT EXISTS` deja pasar tablas anteriores distintas. Para ello
+/// necesita permiso de crear esquemas en la base.
 class Migrator {
   const Migrator({required this.directory, this.includeDemoData = false});
 
@@ -62,11 +68,18 @@ class Migrator {
         )
       ''');
 
-      for (final file in files) {
-        final version = _name(file);
-        // Git en Windows puede cambiar los finales de línea: no cuentan.
-        final sql = file.readAsStringSync().replaceAll('\r\n', '\n');
+      final scripts = {
+        for (final file in files)
+          // Git en Windows puede cambiar los finales de línea: no cuentan.
+          _name(file): file.readAsStringSync().replaceAll('\r\n', '\n'),
+      };
+      final recorded = {
+        for (final row
+            in await connection.execute('SELECT version FROM schema_migrations'))
+          row[0]! as String,
+      };
 
+      for (final MapEntry(key: version, value: sql) in scripts.entries) {
         final previous = await connection.execute(
           Sql.named(
             'SELECT checksum = md5(@sql) FROM schema_migrations '
@@ -85,17 +98,26 @@ class Migrator {
           continue;
         }
 
-        if (!includeDemoData && version.endsWith('_seed_demo.sql')) {
+        if (!includeDemoData && _isDemo(version)) {
           skippedDemo.add(version);
           continue;
         }
 
         await connection.runTx((tx) async {
           await tx.execute(
-            sql.replaceAll(_transactionStatement, ''),
+            _body(sql),
             queryMode: QueryMode.simple,
             ignoreRows: true,
           );
+          final differences = await _verify(
+            tx,
+            scripts,
+            (other) =>
+                recorded.contains(other) || other.compareTo(version) <= 0,
+          );
+          if (differences.isNotEmpty) {
+            throw SchemaMismatchException(version, differences);
+          }
           await tx.execute(
             Sql.named(
               'INSERT INTO schema_migrations (version, checksum) '
@@ -105,6 +127,20 @@ class Migrator {
           );
         });
         applied.add(version);
+        recorded.add(version);
+      }
+
+      // Sin nada pendiente, revisa lo ya registrado: una versión anterior pudo
+      // registrar un esquema distinto. La transacción no deja cambios.
+      if (applied.isEmpty && recorded.isNotEmpty) {
+        final differences = await connection.runTx((tx) async {
+          final found = await _verify(tx, scripts, recorded.contains);
+          await tx.rollback();
+          return found;
+        });
+        if (differences.isNotEmpty) {
+          throw SchemaMismatchException(null, differences);
+        }
       }
     } finally {
       await connection.execute('SELECT pg_advisory_unlock($_lockKey)');
@@ -116,6 +152,30 @@ class Migrator {
       skippedDemo: skippedDemo,
     );
   }
+
+  /// Compara con los archivos que cumplen [isIncluded]; los demás solo se
+  /// admiten. Los datos demo nunca se ejecutan en la referencia.
+  static Future<List<String>> _verify(
+    TxSession tx,
+    Map<String, String> scripts,
+    bool Function(String version) isIncluded,
+  ) {
+    final schema = scripts.keys.where((version) => !_isDemo(version));
+    return compareSchema(
+      tx,
+      upTo: [
+        for (final version in schema.where(isIncluded)) _body(scripts[version]!),
+      ],
+      later: [
+        for (final version in schema.where((v) => !isIncluded(v)))
+          _body(scripts[version]!),
+      ],
+    );
+  }
+
+  static bool _isDemo(String version) => version.endsWith('_seed_demo.sql');
+
+  static String _body(String sql) => sql.replaceAll(_transactionStatement, '');
 
   static String _name(File file) => file.uri.pathSegments.last;
 }

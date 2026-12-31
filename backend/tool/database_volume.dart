@@ -79,15 +79,25 @@ Future<void> main(List<String> args) async {
     final create = decision.create;
     if (create != null) {
       // Con la etiqueta de compose, para reconocerlo aunque cambie el nombre.
-      await _run(create.engine, [
-        'volume',
-        'create',
-        '--label',
-        'com.docker.compose.volume=pgdata',
-        '--label',
-        'com.docker.compose.project=negocio_listo_pro',
-        create.name,
-      ]);
+      try {
+        await _run(create.engine, [
+          'volume',
+          'create',
+          '--label',
+          'com.docker.compose.volume=pgdata',
+          '--label',
+          'com.docker.compose.project=negocio_listo_pro',
+          create.name,
+        ]);
+      } on _EngineException {
+        // La orden pudo llegar al motor antes de fallar o agotar el tiempo.
+        return _fail(
+          'No se pudo confirmar la creación en ${create.engine}: el volumen '
+          '${create.name} puede haberse creado. Repita la consulta, sin '
+          '--create, antes de seguir.',
+          1,
+        );
+      }
     }
     decision.lines.forEach(stdout.writeln);
     exitCode = decision.exitCode;

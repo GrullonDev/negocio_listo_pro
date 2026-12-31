@@ -256,6 +256,49 @@ void main() {
       expect(left.first[0], 0);
     });
 
+    test('no muestra expresiones de la base real', () async {
+      const marker = 'dato-privado-qa';
+      final changes = {
+        'valor por defecto':
+            "ALTER TABLE tenants ALTER COLUMN currency_code SET DEFAULT '$marker'",
+        'CHECK':
+            'ALTER TABLE customers ADD CONSTRAINT extra '
+            "CHECK (name <> '$marker')",
+        'índice parcial':
+            'CREATE UNIQUE INDEX parcial ON customers (phone) '
+            "WHERE name = '$marker'",
+        'índice de expresión':
+            'CREATE UNIQUE INDEX expresion ON customers '
+            "((coalesce(phone, '$marker')))",
+      };
+      final (other, connection) = await freshDatabase();
+      await Migrator(directory: migrations).run(connection);
+      for (final statement in changes.values) {
+        await connection.execute(statement);
+      }
+
+      final output = await fails(other.environment, without: [marker]);
+      final check = await tool('check_database.dart', other.environment);
+
+      expect(
+        output,
+        allOf(
+          contains('tenants.currency_code'),
+          contains('otro valor por defecto'),
+          contains('restricción adicional extra (CHECK: name)'),
+          contains('índice único adicional parcial (phone)'),
+          contains('índice único adicional expresion (expresión)'),
+        ),
+      );
+      expect(check.output.contains(marker), isFalse);
+      await expectLater(
+        Migrator(directory: migrations).run(connection),
+        throwsA(
+          predicate((e) => !'$e'.contains(marker), 'sin el literal privado'),
+        ),
+      );
+    });
+
     test('contraseña incorrecta', () async {
       final output = await fails({
         ...database.environment,

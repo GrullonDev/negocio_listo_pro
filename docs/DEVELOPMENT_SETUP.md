@@ -63,7 +63,9 @@ de otro. Si hay volúmenes que no reconoce, los enumera y `--create` se niega,
 porque empezaría una base vacía; en una instalación nueva añade `--confirm-new`.
 Con Docker y
 Podman instalados a la vez, indica el motor con `--engine docker` o
-`--engine podman`. La herramienta no borra, renombra ni copia volúmenes.
+`--engine podman`. La herramienta no borra, renombra ni copia volúmenes. Si
+una creación falla o tarda demasiado, el volumen puede haberse creado: repite la
+consulta antes de seguir.
 
 ### Instalación que ya tenía datos
 
@@ -96,6 +98,10 @@ El volumen anterior se llama según la carpeta desde la que se arrancó
 4. Si al arrancar avisa de que el nombre `negociolisto-db` ya está en uso, borra
    solo el contenedor anterior (`podman rm -f negociolisto-db`, **sin** `-v`).
    Los datos siguen en el volumen.
+
+Si después `migrate.dart` se detiene por diferencias o por tablas en otro
+esquema, no cambia nada: ver
+[backend/README.md](../backend/README.md#base-de-datos-y-migraciones).
 
 Si `--create` se niega porque detecta volúmenes `_pgdata` de otros proyectos,
 créalo a mano (solo en una instalación nueva):

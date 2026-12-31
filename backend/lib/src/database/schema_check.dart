@@ -24,17 +24,29 @@ class SchemaMismatchException implements Exception {
 
 /// Las tablas están en un esquema que `search_path` no pone primero.
 class SchemaElsewhereException implements Exception {
-  const SchemaElsewhereException(this.schema, this.current);
+  const SchemaElsewhereException(
+    this.schema,
+    this.current, {
+    this.currentIsEmpty = false,
+  });
 
   final String schema;
   final String? current;
 
+  /// El primer esquema ya tiene las tablas, pero ningún negocio.
+  final bool currentIsEmpty;
+
   @override
-  String toString() =>
-      'La base ya tiene tablas en el esquema "$schema", pero search_path pone '
-      'primero ${current == null ? 'un esquema que no existe' : '"$current"'}: '
-      'se crearían tablas vacías allí. No se cambió nada. Ajuste el '
-      'search_path del usuario o de la base para que "$schema" vaya primero.';
+  String toString() {
+    final first = current == null ? 'un esquema que no existe' : '"$current"';
+    final problem = currentIsEmpty
+        ? 'El esquema "$schema" tiene negocios y $first, que search_path pone '
+              'primero, tiene las tablas sin ninguno: se usarían las vacías.'
+        : 'La base ya tiene tablas en el esquema "$schema", pero search_path '
+              'pone primero $first: se crearían tablas vacías allí.';
+    return '$problem No se cambió nada. Ajuste el search_path del usuario o de '
+        'la base para que "$schema" vaya primero.';
+  }
 }
 
 typedef _Column = ({
@@ -52,9 +64,14 @@ class _Table {
   final String kind;
   final columns = <String, _Column>{};
 
-  /// Definición (sin nombre) y si está validada.
-  final constraints = <String, bool>{};
-  final indexes = <({String definition, bool usable, bool ownIndex})>[];
+  /// Por definición, sin el nombre. La definición puede contener literales:
+  /// de la base real solo se muestran el nombre, el tipo y las columnas.
+  final constraints = <String, ({bool validated, String label})>{};
+  final indexes =
+      <({String definition, bool usable, bool ownIndex, String label})>[];
+
+  /// Disparadores propios por nombre, con su `tgenabled`.
+  final triggers = <String, String>{};
 
   /// Columnas que no admiten quedar vacías por su dominio.
   final requiredByDomain = <String>{};
@@ -149,6 +166,7 @@ Future<Map<String, _Table>> _readSchema(TxSession tx, String schema) async {
     if (row[10]! as bool) table.traits.add('tabla UNLOGGED');
     if (row[11]! as bool) table.traits.add('seguridad por filas activada');
     if (row[12]! as bool) table.traits.add('seguridad por filas forzada');
+    if (table.kind == 'p') table.traits.add('tabla particionada');
   }
 
   // Reglas añadidas y comprobaciones internas (claves foráneas) desactivadas.
@@ -160,19 +178,43 @@ Future<Map<String, _Table>> _readSchema(TxSession tx, String schema) async {
     WHERE n.nspname = @schema AND r.rulename <> '_RETURN'
     UNION ALL
     SELECT c.relname::text,
-           'comprobación desactivada de ' || pg_get_constraintdef(k.oid)
+           'comprobación desactivada de la restricción ' || k.conname
     FROM pg_trigger g
     JOIN pg_constraint k ON k.oid = g.tgconstraint
     JOIN pg_class c ON c.oid = g.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = @schema AND g.tgisinternal AND g.tgenabled IN ('D', 'R')
+    UNION ALL
+    SELECT c.relname::text, 'participa en herencia o particiones'
+    FROM pg_inherits i
+    JOIN pg_class c ON c.oid IN (i.inhrelid, i.inhparent)
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = @schema
   ''');
   for (final row in traits) {
     tables[row[0]! as String]?.traits.add(row[1]! as String);
   }
 
+  final triggers = await query('''
+    SELECT c.relname::text, g.tgname::text, g.tgenabled::text
+    FROM pg_trigger g
+    JOIN pg_class c ON c.oid = g.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = @schema AND NOT g.tgisinternal
+  ''');
+  for (final row in triggers) {
+    tables[row[0]! as String]?.triggers[row[1]! as String] = row[2]! as String;
+  }
+
   final constraints = await query('''
-    SELECT c.relname::text, pg_get_constraintdef(k.oid), k.convalidated
+    SELECT c.relname::text, pg_get_constraintdef(k.oid), k.convalidated,
+           k.conname::text,
+           CASE k.contype WHEN 'p' THEN 'PRIMARY KEY' WHEN 'f' THEN 'FOREIGN KEY'
+             WHEN 'u' THEN 'UNIQUE' WHEN 'c' THEN 'CHECK' ELSE 'EXCLUDE' END,
+           (SELECT string_agg(a.attname, ', ' ORDER BY u.position)
+            FROM unnest(k.conkey) WITH ORDINALITY u(attnum, position)
+            JOIN pg_attribute a
+              ON a.attrelid = k.conrelid AND a.attnum = u.attnum)
     FROM pg_constraint k
     JOIN pg_class c ON c.oid = k.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -186,8 +228,11 @@ Future<Map<String, _Table>> _readSchema(TxSession tx, String schema) async {
       '',
     );
     final validated = row[2]! as bool;
-    table.constraints[definition] =
-        validated || (table.constraints[definition] ?? false);
+    table.constraints[definition] = (
+      validated:
+          validated || (table.constraints[definition]?.validated ?? false),
+      label: '${row[3]} (${row[4]}: ${row[5] ?? 'expresión'})',
+    );
   }
 
   final indexes = await query('''
@@ -195,9 +240,17 @@ Future<Map<String, _Table>> _readSchema(TxSession tx, String schema) async {
            x.indisvalid AND x.indisready,
            NOT EXISTS (
              SELECT 1 FROM pg_constraint k
-             WHERE k.conindid = x.indexrelid AND k.conrelid = x.indrelid)
+             WHERE k.conindid = x.indexrelid AND k.conrelid = x.indrelid),
+           i.relname::text,
+           (SELECT string_agg(coalesce(a.attname, 'expresión'), ', '
+                              ORDER BY u.position)
+            FROM unnest(x.indkey::int2[]) WITH ORDINALITY u(attnum, position)
+            LEFT JOIN pg_attribute a
+              ON a.attrelid = x.indrelid AND a.attnum = u.attnum
+            WHERE u.position <= x.indnkeyatts)
     FROM pg_index x
     JOIN pg_class c ON c.oid = x.indrelid
+    JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = @schema
   ''');
@@ -210,6 +263,7 @@ Future<Map<String, _Table>> _readSchema(TxSession tx, String schema) async {
       ),
       usable: row[2]! as bool,
       ownIndex: row[3]! as bool,
+      label: '${row[4]} (${row[5]})',
     ));
   }
   return tables;
@@ -242,13 +296,13 @@ List<String> _differences({
       } else if (current != wanted && current != complete.columns[column]) {
         found.add(
           '$name.$column: se esperaba ${_describe(wanted)} y es '
-          '${_describe(current)}',
+          '${_describeActual(current, wanted)}',
         );
       }
     }
     for (final definition in table.constraints.keys) {
       if (!complete.constraints.containsKey(definition)) continue;
-      final validated = real.constraints[definition];
+      final validated = real.constraints[definition]?.validated;
       if (validated == null) {
         found.add('$name: falta la restricción $definition');
       } else if (!validated) {
@@ -284,10 +338,25 @@ List<String> _differences({
         found.add('$name: $trait');
       }
     }
-    for (final definition in real.constraints.keys) {
+    for (final trigger in table.triggers.keys) {
+      if (!complete.triggers.containsKey(trigger)) continue;
+      if (!const ['O', 'A'].contains(real.triggers[trigger])) {
+        found.add('$name: falta el disparador $trigger o está desactivado');
+      }
+    }
+    for (final MapEntry(key: trigger, value: enabled)
+        in real.triggers.entries) {
+      if (enabled != 'D' &&
+          !table.triggers.containsKey(trigger) &&
+          !complete.triggers.containsKey(trigger)) {
+        found.add('$name: disparador adicional $trigger');
+      }
+    }
+    for (final MapEntry(key: definition, value: constraint)
+        in real.constraints.entries) {
       if (!table.constraints.containsKey(definition) &&
           !complete.constraints.containsKey(definition)) {
-        found.add('$name: restricción adicional $definition');
+        found.add('$name: restricción adicional ${constraint.label}');
       }
     }
     for (final index in real.indexes) {
@@ -295,17 +364,32 @@ List<String> _differences({
           index.definition.startsWith('UNIQUE ') &&
           !table.hasIndex(index.definition) &&
           !complete.hasIndex(index.definition)) {
-        found.add('$name: índice único adicional ${index.definition}');
+        found.add('$name: índice único adicional ${index.label}');
       }
     }
   }
   return found;
 }
 
+/// Solo para definiciones de las migraciones, que son públicas.
 String _describe(_Column column) => [
   column.type,
   if (column.notNull) 'NOT NULL',
   if (column.fallback != null) 'DEFAULT ${column.fallback}',
+  if (column.identity.isNotEmpty) 'identidad',
+  if (column.generated.isNotEmpty) 'generada',
+  if (column.collation != null && column.collation != 'default')
+    'COLLATE ${column.collation}',
+].join(' ');
+
+/// Columna de la base real: sin expresiones, que pueden tener datos privados.
+String _describeActual(_Column column, _Column wanted) => [
+  column.type,
+  if (column.notNull) 'NOT NULL',
+  if (column.fallback != wanted.fallback)
+    column.fallback == null
+        ? 'sin valor por defecto'
+        : 'otro valor por defecto',
   if (column.identity.isNotEmpty) 'identidad',
   if (column.generated.isNotEmpty) 'generada',
   if (column.collation != null && column.collation != 'default')

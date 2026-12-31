@@ -52,12 +52,13 @@ class Migrator {
   );
 
   Future<MigrationReport> run(Connection connection) async {
-    final files = directory
-        .listSync()
-        .whereType<File>()
-        .where((file) => file.path.endsWith('.sql'))
-        .toList()
-      ..sort((a, b) => _name(a).compareTo(_name(b)));
+    final files =
+        directory
+            .listSync()
+            .whereType<File>()
+            .where((file) => file.path.endsWith('.sql'))
+            .toList()
+          ..sort((a, b) => _name(a).compareTo(_name(b)));
     if (files.isEmpty) {
       throw StateError('No hay migraciones en ${directory.path}');
     }
@@ -75,13 +76,14 @@ class Migrator {
       };
       // Antes de escribir: con otro `search_path` se crearían tablas vacías y
       // los datos quedarían ocultos.
-      await _checkSchema(connection, scripts.values);
+      await _checkSchema(connection);
 
-      final hasRegistry = (await connection.execute(
-        "SELECT to_regclass(format('%I.schema_migrations', current_schema())) "
-        'IS NOT NULL',
-      ))
-          .first[0]! as bool;
+      final hasRegistry =
+          (await connection.execute(
+                "SELECT to_regclass(format('%I.schema_migrations', current_schema())) "
+                'IS NOT NULL',
+              )).first[0]!
+              as bool;
       final recorded = {
         if (hasRegistry)
           for (final row in await connection.execute(
@@ -174,43 +176,52 @@ class Migrator {
     );
   }
 
-  static final _createdTable = RegExp(
-    r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?(\w+)',
-    caseSensitive: false,
-  );
-
-  /// Falla si las tablas están en un esquema distinto del primero de
-  /// `search_path`, que es donde se crearía todo.
-  static Future<void> _checkSchema(
-    Connection connection,
-    Iterable<String> scripts,
-  ) async {
-    final tables = {
-      'schema_migrations',
-      for (final sql in scripts)
-        for (final match in _createdTable.allMatches(sql))
-          match[1]!.toLowerCase(),
-    };
+  /// Falla si los datos están en un esquema distinto del primero de
+  /// `search_path`, que es donde se crearía o se usaría todo. Un esquema tiene
+  /// la base de la app si tiene las tablas `tenants` y `users`.
+  static Future<void> _checkSchema(Connection connection) async {
     final rows = await connection.execute('''
-      SELECT n.nspname::text, c.relname::text,
+      SELECT n.nspname::text,
              n.nspname IS NOT DISTINCT FROM current_schema(),
-             current_schema()::text
-      FROM pg_class c
-      JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE c.relkind IN ('r', 'p')
-        AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+             current_schema()::text,
+             format('%I.tenants', n.nspname),
+             has_schema_privilege(n.oid, 'USAGE')
+               AND has_table_privilege(t.oid, 'SELECT')
+      FROM pg_namespace n
+      JOIN pg_class t ON t.relnamespace = n.oid
+        AND t.relname = 'tenants' AND t.relkind IN ('r', 'p')
+      JOIN pg_class u ON u.relnamespace = n.oid
+        AND u.relname = 'users' AND u.relkind IN ('r', 'p')
+      WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
       ORDER BY 1
     ''');
-    if (rows.any((row) => row[2]! as bool && tables.contains(row[1]))) return;
+    final others = rows.where((row) => !(row[1]! as bool)).toList();
+    if (others.isEmpty) return;
 
-    final elsewhere = <String, Set<String>>{};
-    for (final row in rows.where((row) => !(row[2]! as bool))) {
-      elsewhere.putIfAbsent(row[0]! as String, () => {}).add(row[1]! as String);
+    final current = rows.where((row) => row[1]! as bool).firstOrNull;
+    if (current == null) {
+      final path = await connection.execute('SELECT current_schema()::text');
+      throw SchemaElsewhereException(
+        others.first[0]! as String,
+        path.first[0] as String?,
+      );
     }
-    for (final MapEntry(key: schema, value: found) in elsewhere.entries) {
-      if (found.contains('schema_migrations') ||
-          found.containsAll(const ['tenants', 'users'])) {
-        throw SchemaElsewhereException(schema, rows.first[3] as String?);
+
+    // Con las tablas en los dos, solo delata un problema que aquí no haya
+    // negocios y en el otro sí: una versión anterior pudo dejarlo así.
+    Future<bool> hasRows(ResultRow row) async =>
+        (await connection.execute(
+              'SELECT EXISTS (SELECT 1 FROM ${row[3]! as String})',
+            )).first[0]!
+            as bool;
+    if (!(current[4]! as bool) || await hasRows(current)) return;
+    for (final other in others.where((row) => row[4]! as bool)) {
+      if (await hasRows(other)) {
+        throw SchemaElsewhereException(
+          other[0]! as String,
+          current[0]! as String,
+          currentIsEmpty: true,
+        );
       }
     }
   }
@@ -226,7 +237,8 @@ class Migrator {
     return compareSchema(
       tx,
       upTo: [
-        for (final version in schema.where(isIncluded)) _body(scripts[version]!),
+        for (final version in schema.where(isIncluded))
+          _body(scripts[version]!),
       ],
       later: [
         for (final version in schema.where((v) => !isIncluded(v)))

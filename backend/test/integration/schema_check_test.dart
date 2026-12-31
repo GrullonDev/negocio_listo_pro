@@ -94,7 +94,8 @@ void main() {
   /// Tablas de todos los esquemas.
   Future<List<String>> tables(Connection db) => column(
     db,
-    "SELECT schemaname || '.' || tablename FROM pg_tables WHERE schemaname "
+    "SELECT format('%I.%I', schemaname, tablename) FROM pg_tables "
+    'WHERE schemaname '
     "NOT IN ('pg_catalog', 'information_schema') ORDER BY 1",
   );
 
@@ -204,7 +205,7 @@ void main() {
     'una restricción de más': (
       change: 'ALTER TABLE customers ADD CONSTRAINT extra CHECK (points < 100)',
       repair: 'ALTER TABLE customers DROP CONSTRAINT extra',
-      says: 'customers: restricción adicional CHECK',
+      says: 'customers: restricción adicional extra (CHECK: points)',
     ),
     'un índice único de más': (
       change: 'CREATE UNIQUE INDEX extra ON customers(name)',
@@ -226,6 +227,20 @@ void main() {
       repair: 'ALTER TABLE customers NO FORCE ROW LEVEL SECURITY',
       says: 'customers: seguridad por filas forzada',
     ),
+    'un disparador que descarta filas': (
+      change:
+          'CREATE FUNCTION descartar() RETURNS trigger LANGUAGE plpgsql '
+          r'AS $$ BEGIN RETURN NULL; END $$; '
+          'CREATE TRIGGER descarta BEFORE INSERT ON customers '
+          'FOR EACH ROW EXECUTE FUNCTION descartar()',
+      repair: 'DROP TRIGGER descarta ON customers',
+      says: 'customers: disparador adicional descarta',
+    ),
+    'una tabla hija': (
+      change: 'CREATE TABLE hija () INHERITS (customers)',
+      repair: 'DROP TABLE hija',
+      says: 'customers: participa en herencia o particiones',
+    ),
     'una regla': (
       change: 'CREATE RULE ignora AS ON INSERT TO customers DO INSTEAD NOTHING',
       repair: 'DROP RULE ignora ON customers',
@@ -234,7 +249,7 @@ void main() {
     'claves foráneas desactivadas': (
       change: 'ALTER TABLE bookings DISABLE TRIGGER ALL',
       repair: 'ALTER TABLE bookings ENABLE TRIGGER ALL',
-      says: 'bookings: comprobación desactivada de FOREIGN KEY',
+      says: 'bookings: comprobación desactivada de la restricción bookings_',
     ),
     'una columna de más con dominio obligatorio': (
       change:
@@ -300,34 +315,158 @@ void main() {
     expect((await Migrator(directory: migrations).run(db)).applied, all);
   });
 
-  for (final registered in [true, false]) {
-    test('rechaza tablas en otro esquema (registradas: $registered) sin crear '
-        'nada', () async {
+  /// Filas de una tabla concreta de cada esquema, como texto.
+  Future<Map<String, List<String>>> everyRow(Connection db) async => {
+    for (final table in await tables(db))
+      table: await column(db, 'SELECT t::text FROM $table t ORDER BY 1'),
+  };
+
+  /// El migrador debe detenerse sin tocar ningún esquema.
+  Future<SchemaElsewhereException> rejected(Connection db) async {
+    final before = await everyRow(db);
+    late SchemaElsewhereException thrown;
+    try {
+      await Migrator(directory: migrations).run(db);
+      fail('debía detenerse');
+    } on SchemaElsewhereException catch (error) {
+      thrown = error;
+    }
+    expect(await everyRow(db), before);
+    expect('$thrown', isNot(contains('sintético')));
+    return thrown;
+  }
+
+  const registry =
+      'CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, '
+      'checksum TEXT NOT NULL, applied_at TIMESTAMPTZ DEFAULT now())';
+
+  final misplaced = <String, String>{
+    'en un esquema nuevo': '',
+    'con un registro vacío abandonado': registry,
+    'con restos sin tenants ni users':
+        '$registry; CREATE TABLE brands (id INT); '
+        'CREATE TABLE customers (id INT)',
+  };
+
+  for (final MapEntry(key: name, value: leftover) in misplaced.entries) {
+    test('rechaza los datos en otro esquema: $name', () async {
       final db = await freshDatabase();
-      if (registered) {
-        await Migrator(directory: migrations).run(db);
-      } else {
-        await applyByHand(db, firstThree);
-      }
+      await applyByHand(db, firstThree);
       await seed(db);
-      final data = await rows(db);
-      await sql(db, 'CREATE SCHEMA otro; SET search_path TO otro');
-      final existing = await tables(db);
+      await sql(db, 'CREATE SCHEMA app; SET search_path TO app');
+      if (leftover.isNotEmpty) await sql(db, leftover);
+      // Las tablas de `public` se consultan con su prefijo.
+      final error = await rejected(db);
 
-      await expectLater(
-        Migrator(directory: migrations).run(db),
-        throwsA(
-          isA<SchemaElsewhereException>()
-              .having((e) => e.schema, 'esquema', 'public')
-              .having((e) => '$e', 'mensaje', contains('search_path')),
-        ),
-      );
-
-      expect(await tables(db), existing);
-      await sql(db, 'SET search_path TO public');
-      expect(await rows(db), data);
+      expect(error.schema, 'public');
+      expect(error.currentIsEmpty, isFalse);
+      expect('$error', contains('search_path'));
     });
   }
+
+  /// Dos juegos de tablas: el de `public` y otro vacío en "Otra app".
+  Future<Connection> twoSets() async {
+    final db = await freshDatabase();
+    await sql(db, 'CREATE SCHEMA "Otra app"; SET search_path TO "Otra app"');
+    await Migrator(directory: migrations).run(db);
+    await sql(db, 'SET search_path TO public');
+    await applyByHand(db, firstThree);
+    return db;
+  }
+
+  test('rechaza un juego vacío duplicado junto a otro con datos', () async {
+    final db = await twoSets();
+    await seed(db);
+    await sql(db, 'SET search_path TO "Otra app", public');
+
+    final error = await rejected(db);
+
+    expect(error.schema, 'public');
+    expect(error.current, 'Otra app');
+    expect(error.currentIsEmpty, isTrue);
+  });
+
+  test('admite dos juegos si el actual tiene datos', () async {
+    final db = await twoSets();
+    await seed(db);
+    await sql(db, 'INSERT INTO "Otra app".tenants (name) VALUES (\'otro\')');
+
+    expect((await Migrator(directory: migrations).run(db)).applied, all);
+  });
+
+  test('un registro ajeno no impide una instalación nueva', () async {
+    final db = await freshDatabase();
+    await sql(
+      db,
+      'CREATE SCHEMA ajena; '
+      'CREATE TABLE ajena.schema_migrations (version TEXT)',
+    );
+
+    expect((await Migrator(directory: migrations).run(db)).applied, all);
+  });
+
+  test('admite un disparador de más desactivado', () async {
+    final db = await freshDatabase();
+    await applyByHand(db, all);
+    await sql(db, r'''
+      CREATE FUNCTION descartar() RETURNS trigger LANGUAGE plpgsql
+        AS $$ BEGIN RETURN NULL; END $$;
+      CREATE TRIGGER descarta BEFORE INSERT ON customers
+        FOR EACH ROW EXECUTE FUNCTION descartar();
+      ALTER TABLE customers DISABLE TRIGGER descarta;
+    ''');
+
+    expect((await Migrator(directory: migrations).run(db)).applied, all);
+  });
+
+  test('exige activo el disparador que crean las migraciones', () async {
+    final copy = Directory.systemTemp.createTempSync('nlp_migrations_');
+    addTearDown(() => copy.deleteSync(recursive: true));
+    File('${copy.path}/001_a.sql').writeAsStringSync(r'''
+      CREATE TABLE a (id INT);
+      CREATE FUNCTION nada() RETURNS trigger LANGUAGE plpgsql
+        AS $$ BEGIN RETURN NEW; END $$;
+      CREATE TRIGGER propio BEFORE INSERT ON a
+        FOR EACH ROW EXECUTE FUNCTION nada();
+    ''');
+    final db = await freshDatabase();
+    await Migrator(directory: copy).run(db);
+    await Migrator(directory: copy).run(db);
+    await sql(db, 'ALTER TABLE a DISABLE TRIGGER propio');
+
+    await expectLater(
+      Migrator(directory: copy).run(db),
+      throwsA(
+        isA<SchemaMismatchException>().having(
+          (e) => e.differences,
+          'diferencias',
+          ['a: falta el disparador propio o está desactivado'],
+        ),
+      ),
+    );
+  });
+
+  test('rechaza una tabla particionada', () async {
+    final db = await freshDatabase();
+    await applyByHand(db, firstThree);
+    await sql(
+      db,
+      'CREATE TABLE nueva (LIKE transactions INCLUDING ALL) '
+      'PARTITION BY HASH (id); DROP TABLE transactions; '
+      'ALTER TABLE nueva RENAME TO transactions',
+    );
+
+    await expectLater(
+      Migrator(directory: migrations).run(db),
+      throwsA(
+        isA<SchemaMismatchException>().having(
+          (e) => e.differences,
+          'diferencias',
+          contains('transactions: tabla particionada'),
+        ),
+      ),
+    );
+  });
 
   for (final path in ['app', 'app, public']) {
     test('funciona con el esquema propio primero en "$path"', () async {

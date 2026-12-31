@@ -105,15 +105,19 @@ conectar. Muestran el destino sin usuario ni contraseña.
   código 1 y ese archivo no cambia ni registra nada; los anteriores se conservan.
   Sin nada pendiente también comprueba lo registrado. Ante un error de
   PostgreSQL indica el archivo y el código SQLSTATE, sin el texto del servidor.
-- Si las tablas están en un esquema que no va primero en `search_path`, se
-  detiene sin crear nada: corrija el `search_path` antes de repetir.
+- Si el primer esquema de `search_path` no tiene `tenants` y `users` pero otro
+  sí, o las tiene sin ningún negocio y otro sí los tiene (entre los que el
+  usuario puede leer), se detiene sin cambiar nada: corrija el `search_path`
+  antes de repetir.
 
 Para comprobarlo crea un esquema temporal que siempre revierte: el usuario
-necesita permiso `CREATE` en la base. Comprueba además que las tablas no sean
-`UNLOGGED`, ni tengan seguridad por filas, reglas o claves foráneas
-desactivadas. **No revisa** disparadores propios, permisos (`GRANT`),
-propietarios ni datos. Ante una diferencia, haga una copia, corrija el esquema a
-mano y repita.
+necesita permiso `CREATE` en la base. Comprueba además disparadores y que las
+tablas no sean `UNLOGGED` ni particionadas, no participen en herencia y no tengan
+seguridad por filas, reglas o claves foráneas desactivadas. Los disparadores
+desactivados que las migraciones no crean se admiten. **No revisa** permisos
+(`GRANT`), propietarios ni datos. De la base real muestra nombres, tipos y
+columnas, no expresiones. Ante una diferencia, haga una copia, corrija el
+esquema a mano y repita.
 
 El volumen de PostgreSQL se explica en
 [docs/DEVELOPMENT_SETUP.md](../docs/DEVELOPMENT_SETUP.md#volumen-de-postgresql).

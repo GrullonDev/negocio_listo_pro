@@ -83,8 +83,20 @@ void main() {
     ORDER BY 1
   ''');
 
-  Future<List<String>> recorded(Connection db) =>
-      column(db, 'SELECT version FROM schema_migrations ORDER BY 1');
+  Future<List<String>> recorded(Connection db) async {
+    final exists = await db.execute(
+      "SELECT to_regclass('schema_migrations') IS NOT NULL",
+    );
+    if (exists.first[0] != true) return [];
+    return column(db, 'SELECT version FROM schema_migrations ORDER BY 1');
+  }
+
+  /// Tablas de todos los esquemas.
+  Future<List<String>> tables(Connection db) => column(
+    db,
+    "SELECT schemaname || '.' || tablename FROM pg_tables WHERE schemaname "
+    "NOT IN ('pg_catalog', 'information_schema') ORDER BY 1",
+  );
 
   Future<List<String>> scratchSchemas(Connection db) => column(
     db,
@@ -199,6 +211,46 @@ void main() {
       repair: 'DROP INDEX extra',
       says: 'customers: índice único adicional',
     ),
+    'una tabla UNLOGGED': (
+      change: 'ALTER TABLE transactions SET UNLOGGED',
+      repair: 'ALTER TABLE transactions SET LOGGED',
+      says: 'transactions: tabla UNLOGGED',
+    ),
+    'seguridad por filas activada': (
+      change: 'ALTER TABLE customers ENABLE ROW LEVEL SECURITY',
+      repair: 'ALTER TABLE customers DISABLE ROW LEVEL SECURITY',
+      says: 'customers: seguridad por filas activada',
+    ),
+    'seguridad por filas forzada': (
+      change: 'ALTER TABLE customers FORCE ROW LEVEL SECURITY',
+      repair: 'ALTER TABLE customers NO FORCE ROW LEVEL SECURITY',
+      says: 'customers: seguridad por filas forzada',
+    ),
+    'una regla': (
+      change: 'CREATE RULE ignora AS ON INSERT TO customers DO INSTEAD NOTHING',
+      repair: 'DROP RULE ignora ON customers',
+      says: 'customers: regla ignora',
+    ),
+    'claves foráneas desactivadas': (
+      change: 'ALTER TABLE bookings DISABLE TRIGGER ALL',
+      repair: 'ALTER TABLE bookings ENABLE TRIGGER ALL',
+      says: 'bookings: comprobación desactivada de FOREIGN KEY',
+    ),
+    'una columna de más con dominio obligatorio': (
+      change:
+          'CREATE DOMAIN obligatorio AS TEXT NOT NULL; '
+          "ALTER TABLE customers ADD COLUMN extra obligatorio DEFAULT 'a'; "
+          'ALTER TABLE customers ALTER COLUMN extra DROP DEFAULT',
+      repair: 'ALTER TABLE customers DROP COLUMN extra',
+      says: 'columna adicional obligatoria sin valor por defecto: extra',
+    ),
+    'otra intercalación': (
+      change: 'ALTER TABLE customers ALTER COLUMN name TYPE TEXT COLLATE "C"',
+      repair:
+          'ALTER TABLE customers ALTER COLUMN name TYPE TEXT '
+          'COLLATE "default"',
+      says: 'COLLATE C',
+    ),
   };
 
   for (final MapEntry(key: name, value: problem) in incompatible.entries) {
@@ -210,6 +262,7 @@ void main() {
       await sql(db, problem.change);
       final data = await rows(db);
       final schema = await structure(db);
+      final existing = await tables(db);
 
       await expectLater(
         Migrator(directory: migrations).run(db),
@@ -223,6 +276,7 @@ void main() {
       );
 
       expect(await recorded(db), isEmpty);
+      expect(await tables(db), existing);
       expect(await structure(db), schema);
       expect(await rows(db), data);
       expect(await scratchSchemas(db), isEmpty);
@@ -245,6 +299,46 @@ void main() {
 
     expect((await Migrator(directory: migrations).run(db)).applied, all);
   });
+
+  for (final registered in [true, false]) {
+    test('rechaza tablas en otro esquema (registradas: $registered) sin crear '
+        'nada', () async {
+      final db = await freshDatabase();
+      if (registered) {
+        await Migrator(directory: migrations).run(db);
+      } else {
+        await applyByHand(db, firstThree);
+      }
+      await seed(db);
+      final data = await rows(db);
+      await sql(db, 'CREATE SCHEMA otro; SET search_path TO otro');
+      final existing = await tables(db);
+
+      await expectLater(
+        Migrator(directory: migrations).run(db),
+        throwsA(
+          isA<SchemaElsewhereException>()
+              .having((e) => e.schema, 'esquema', 'public')
+              .having((e) => '$e', 'mensaje', contains('search_path')),
+        ),
+      );
+
+      expect(await tables(db), existing);
+      await sql(db, 'SET search_path TO public');
+      expect(await rows(db), data);
+    });
+  }
+
+  for (final path in ['app', 'app, public']) {
+    test('funciona con el esquema propio primero en "$path"', () async {
+      final db = await freshDatabase();
+      await sql(db, 'CREATE SCHEMA app; SET search_path TO $path');
+
+      expect((await Migrator(directory: migrations).run(db)).applied, all);
+      expect((await Migrator(directory: migrations).run(db)).applied, isEmpty);
+      expect(await tables(db), everyElement(startsWith('app.')));
+    });
+  }
 
   test('detecta una base registrada sin coincidir', () async {
     final db = await freshDatabase();

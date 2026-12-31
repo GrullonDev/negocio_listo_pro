@@ -22,12 +22,28 @@ class SchemaMismatchException implements Exception {
   }
 }
 
+/// Las tablas están en un esquema que `search_path` no pone primero.
+class SchemaElsewhereException implements Exception {
+  const SchemaElsewhereException(this.schema, this.current);
+
+  final String schema;
+  final String? current;
+
+  @override
+  String toString() =>
+      'La base ya tiene tablas en el esquema "$schema", pero search_path pone '
+      'primero ${current == null ? 'un esquema que no existe' : '"$current"'}: '
+      'se crearían tablas vacías allí. No se cambió nada. Ajuste el '
+      'search_path del usuario o de la base para que "$schema" vaya primero.';
+}
+
 typedef _Column = ({
   String type,
   bool notNull,
   String? fallback,
   String identity,
   String generated,
+  String? collation,
 });
 
 class _Table {
@@ -39,6 +55,12 @@ class _Table {
   /// Definición (sin nombre) y si está validada.
   final constraints = <String, bool>{};
   final indexes = <({String definition, bool usable, bool ownIndex})>[];
+
+  /// Columnas que no admiten quedar vacías por su dominio.
+  final requiredByDomain = <String>{};
+
+  /// Características que cambian qué se guarda o quién lo ve.
+  final traits = <String>{};
 
   bool hasIndex(String definition) =>
       indexes.any((i) => i.definition == definition);
@@ -98,11 +120,15 @@ Future<Map<String, _Table>> _readSchema(TxSession tx, String schema) async {
     SELECT c.relname::text, c.relkind::text, a.attname::text,
            format_type(a.atttypid, a.atttypmod), a.attnotnull,
            pg_get_expr(d.adbin, d.adrelid),
-           a.attidentity::text, a.attgenerated::text
+           a.attidentity::text, a.attgenerated::text, co.collname::text,
+           t.typnotnull AND t.typdefault IS NULL,
+           c.relpersistence = 'u', c.relrowsecurity, c.relforcerowsecurity
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_attribute a
       ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+    JOIN pg_type t ON t.oid = a.atttypid
+    LEFT JOIN pg_collation co ON co.oid = a.attcollation
     LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
     WHERE n.nspname = @schema AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
   ''');
@@ -117,7 +143,32 @@ Future<Map<String, _Table>> _readSchema(TxSession tx, String schema) async {
       fallback: row[5] as String?,
       identity: row[6]! as String,
       generated: row[7]! as String,
+      collation: row[8] as String?,
     );
+    if (row[9]! as bool) table.requiredByDomain.add(row[2]! as String);
+    if (row[10]! as bool) table.traits.add('tabla UNLOGGED');
+    if (row[11]! as bool) table.traits.add('seguridad por filas activada');
+    if (row[12]! as bool) table.traits.add('seguridad por filas forzada');
+  }
+
+  // Reglas añadidas y comprobaciones internas (claves foráneas) desactivadas.
+  final traits = await query('''
+    SELECT c.relname::text, 'regla ' || r.rulename
+    FROM pg_rewrite r
+    JOIN pg_class c ON c.oid = r.ev_class
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = @schema AND r.rulename <> '_RETURN'
+    UNION ALL
+    SELECT c.relname::text,
+           'comprobación desactivada de ' || pg_get_constraintdef(k.oid)
+    FROM pg_trigger g
+    JOIN pg_constraint k ON k.oid = g.tgconstraint
+    JOIN pg_class c ON c.oid = g.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = @schema AND g.tgisinternal AND g.tgenabled IN ('D', 'R')
+  ''');
+  for (final row in traits) {
+    tables[row[0]! as String]?.traits.add(row[1]! as String);
   }
 
   final constraints = await query('''
@@ -219,13 +270,18 @@ List<String> _differences({
           complete.columns.containsKey(column)) {
         continue;
       }
-      if (extra.notNull &&
+      if ((extra.notNull || real.requiredByDomain.contains(column)) &&
           extra.fallback == null &&
           extra.identity.isEmpty &&
           extra.generated.isEmpty) {
         found.add(
           '$name: columna adicional obligatoria sin valor por defecto: $column',
         );
+      }
+    }
+    for (final trait in real.traits) {
+      if (!table.traits.contains(trait) && !complete.traits.contains(trait)) {
+        found.add('$name: $trait');
       }
     }
     for (final definition in real.constraints.keys) {
@@ -252,4 +308,6 @@ String _describe(_Column column) => [
   if (column.fallback != null) 'DEFAULT ${column.fallback}',
   if (column.identity.isNotEmpty) 'identidad',
   if (column.generated.isNotEmpty) 'generada',
+  if (column.collation != null && column.collation != 'default')
+    'COLLATE ${column.collation}',
 ].join(' ');

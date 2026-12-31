@@ -46,12 +46,23 @@ Future<void> main(List<String> args) async {
         ? PlatformAdminPolicy.lookupEmail(options['--email'])
         : null;
     if (creating) PlatformAdminPolicy.validateName(options['--name']);
+
+    Env.load();
+    final missing = Env.missingDatabaseTarget;
+    if (missing.isNotEmpty) {
+      stderr.writeln(
+        'Falta ${missing.join(' y ')} en backend/.env o en el entorno. No se '
+        'realizó la operación.',
+      );
+      exitCode = 78; // EX_CONFIG
+      return;
+    }
+    stdout.writeln('Base: ${Env.databaseName} en ${Env.databaseHost}');
     final password = PlatformAdminPolicy.validatePassword(
       _readPassword(),
       email: email ?? '',
     );
 
-    Env.load();
     connection = await Connection.open(
       Endpoint(
         host: Env.databaseHost,

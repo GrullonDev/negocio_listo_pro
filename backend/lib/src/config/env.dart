@@ -19,6 +19,13 @@ class Env {
     _dotenv.addAll(Platform.environment);
   }
 
+  /// Destino que las herramientas de `tool/` exigen de forma explícita: no usan
+  /// los valores de reserva. Devuelve los nombres de lo que falta.
+  static List<String> get missingDatabaseTarget => const [
+        'DATABASE_HOST',
+        'DATABASE_NAME',
+      ].where((name) => (_dotenv[name] ?? '').trim().isEmpty).toList();
+
   static String get databaseHost => _dotenv['DATABASE_HOST'] ?? 'localhost';
 
   static int get databasePort => int.parse(_dotenv['DATABASE_PORT'] ?? '5432');

@@ -37,12 +37,52 @@ if (-not (Test-Path backend\.env)) {
 }
 ```
 
-La contraseña de PostgreSQL queda fijada al crear el volumen: cambiarla después
-en `.env` no la cambia en la base.
+El usuario, la contraseña y la base de PostgreSQL quedan fijados al crear el
+volumen: cambiarlos después en `.env` no los cambia en la base.
 
 El servidor no arranca sin un `JWT_SECRET` propio de al menos 32 bytes; los que
 genera este script sirven. Requisitos y rotación en
 [backend/README.md](../backend/README.md#secreto-jwt).
+
+## Volumen de PostgreSQL
+
+Compose no crea el volumen ni lo adivina: `DATABASE_VOLUME` en `backend\.env`
+dice cuál usar, y sin ella no arranca. Con la máquina de Podman en marcha:
+
+```powershell
+cd backend
+dart pub get
+dart run tool/database_volume.dart            # solo consulta
+dart run tool/database_volume.dart --create   # solo si no hay ninguno
+cd ..
+```
+
+Copia la línea `DATABASE_VOLUME=…` que muestre en `backend\.env`. Con Docker y
+Podman instalados a la vez, indica el motor con `--engine docker` o
+`--engine podman`. La herramienta no borra, renombra ni copia volúmenes.
+
+### Instalación que ya tenía datos
+
+El volumen anterior se llama según la carpeta desde la que se arrancó
+(`<carpeta>_pgdata`). No uses `--create`: elige el que ya existe.
+
+1. Haz una copia de la base.
+2. Si el contenedor aún existe, pregúntale qué volumen usa:
+
+   ```powershell
+   podman inspect negociolisto-db --format '{{range .Mounts}}{{println .Name}}{{end}}'
+   ```
+
+   Si no existe, ejecuta la herramienta. Si muestra varios, no elijas por la
+   fecha sin comprobarlo: identifica el tuyo antes de seguir.
+3. Añade `DATABASE_VOLUME=<nombre>` a `backend\.env`. Deja el usuario, la
+   contraseña y la base como estaban: el volumen conserva los de su creación.
+4. Si al arrancar avisa de que el nombre `negociolisto-db` ya está en uso, borra
+   solo el contenedor anterior (`podman rm -f negociolisto-db`, **sin** `-v`).
+   Los datos siguen en el volumen.
+
+Si `--create` se niega porque los volúmenes listados son de otros proyectos,
+créalo a mano: `podman volume create negocio_listo_pro_pgdata`.
 
 ## Arrancar todo
 
@@ -90,8 +130,12 @@ Get-NetTCPConnection -State Listen -LocalPort 5432,8080 |
   Select-Object LocalAddress, LocalPort
 ```
 
-`dart run tool/migrate.dart --seed-demo` sirve como prueba de conexión
-autenticada: responde `ya aplicada` para cada migración.
+Conexión autenticada y estado de las migraciones, desde `backend\`, sin escribir
+nada en la base:
+
+```powershell
+dart run tool/check_database.dart
+```
 
 ## App en el emulador
 

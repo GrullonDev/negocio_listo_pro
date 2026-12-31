@@ -16,25 +16,35 @@ class ApiClient {
   final http.Client _client;
   final FlutterSecureStorage _storage;
 
-  ApiClient({http.Client? client, FlutterSecureStorage? storage})
-    : _client = client ?? http.Client(),
-      _storage = storage ?? const FlutterSecureStorage();
+  /// Separa los tokens de la demostración de los del negocio, que comparten el
+  /// almacén seguro del dispositivo.
+  final String _tokenPrefix;
 
-  Future<String?> get accessToken => _storage.read(key: 'access_token');
+  ApiClient({
+    http.Client? client,
+    FlutterSecureStorage? storage,
+    this._tokenPrefix = '',
+  }) : _client = client ?? http.Client(),
+       _storage = storage ?? const FlutterSecureStorage();
+
+  String get _accessKey => '${_tokenPrefix}access_token';
+  String get _refreshKey => '${_tokenPrefix}refresh_token';
+
+  Future<String?> get accessToken => _storage.read(key: _accessKey);
 
   Future<void> saveTokens({
     required String accessToken,
     String? refreshToken,
   }) async {
-    await _storage.write(key: 'access_token', value: accessToken);
+    await _storage.write(key: _accessKey, value: accessToken);
     if (refreshToken != null) {
-      await _storage.write(key: 'refresh_token', value: refreshToken);
+      await _storage.write(key: _refreshKey, value: refreshToken);
     }
   }
 
   Future<void> clearTokens() async {
-    await _storage.delete(key: 'access_token');
-    await _storage.delete(key: 'refresh_token');
+    await _storage.delete(key: _accessKey);
+    await _storage.delete(key: _refreshKey);
   }
 
   Future<Map<String, String>> _headers() async {

@@ -94,7 +94,7 @@ Cada módulo expone un `Bloc` con eventos y estados explícitos (sin `Equatable`
 lib/
 ├── core/
 │   ├── branding/              # BrandConfig: identidad, moneda y presets de marca
-│   ├── demo/                  # DemoSeeder: datos de ejemplo en primer arranque
+│   ├── demo/                  # Datos de ejemplo en una base aparte (DEMO_SEED / DEMO_RESET)
 │   ├── di/                    # Inyección de dependencias (GetIt) y apertura de Isar
 │   ├── errors/                # Jerarquía de Failure (Cache, Network, Coupon*, etc.)
 │   ├── theme/                 # AppColors, AppSpacing, AppRadius, AppTheme, ResponsiveCenter

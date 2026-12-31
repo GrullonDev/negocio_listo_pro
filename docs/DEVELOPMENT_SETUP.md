@@ -1,134 +1,160 @@
-# Guía de Configuración del Entorno de Desarrollo
+# Entorno de desarrollo (Windows, PowerShell)
 
-## Requisitos previos
+PostgreSQL 16 en Podman, backend Dart Frog y la app en el emulador Android.
 
-- **Flutter SDK** 3.47+ (recomendado vía FVM)
-- **Dart SDK** 3.13+
-- **Docker** y **Docker Compose** (para PostgreSQL)
-- **Git**
+## Requisitos
 
----
+- Flutter 3.50.0 con FVM (ver `.fvmrc`).
+- Podman con su máquina WSL.
+- `dart_frog_cli` (`dart pub global activate dart_frog_cli`).
+- Android SDK con un emulador.
 
-## 1. Clonar y preparar
+En cada ventana nueva de PowerShell, desde la raíz del repositorio:
 
-```bash
-git clone https://github.com/GrullonDev/negocio_listo_pro.git
-cd negocio_listo_pro
-git checkout develop
+```powershell
+$env:Path = "$env:USERPROFILE\fvm\versions\3.50.0\bin;$env:Path"
 ```
 
-## 2. Levantar PostgreSQL
+Solo afecta a esa ventana.
 
-```bash
-docker compose up -d
+## Primera vez: secretos locales
+
+Crea `backend\.env` con claves aleatorias. No sobrescribe uno existente y el
+archivo está ignorado por Git.
+
+```powershell
+if (-not (Test-Path backend\.env)) {
+  function New-Secret {
+    $bytes = New-Object byte[] 24
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    -join ($bytes | ForEach-Object { $_.ToString('x2') })
+  }
+  Get-Content backend\.env.example | ForEach-Object {
+    if ($_ -match '^(DATABASE_PASSWORD|JWT_SECRET)=') {
+      "$($Matches[1])=$(New-Secret)"
+    } else { $_ }
+  } | Set-Content backend\.env -Encoding ascii
+}
 ```
 
-Esto inicia un contenedor PostgreSQL 16 en el puerto 5432 con:
-- Usuario: `negociolisto`
-- Contraseña: `change_me_in_dev`
-- Base de datos: `negociolisto_dev`
+La contraseña de PostgreSQL queda fijada al crear el volumen: cambiarla después
+en `.env` no la cambia en la base.
 
-El volumen `pgdata` persiste los datos entre reinicios.
+El servidor no arranca sin un `JWT_SECRET` propio de al menos 32 bytes; los que
+genera este script sirven. Requisitos y rotación en
+[backend/README.md](../backend/README.md#secreto-jwt).
 
-### Verificar conexión
+## Arrancar todo
 
-```bash
-docker exec -it negociolisto-db psql -U negociolisto -d negociolisto_dev -c "SELECT 1"
-```
+```powershell
+# 1. Máquina de Podman (si ya está en marcha, avisa con un error inofensivo)
+podman machine start
+podman machine list
 
-## 3. Ejecutar migraciones
+# 2. PostgreSQL
+podman compose --env-file backend/.env -f compose.yaml -f compose.podman-hostnet.yaml up -d
+podman ps --filter name=negociolisto-db    # esperar "(healthy)"
 
-```bash
-docker exec -i negociolisto-db psql -U negociolisto -d negociolisto_dev < backend/migrations/001_initial_schema.sql
-docker exec -i negociolisto-db psql -U negociolisto -d negociolisto_dev < backend/migrations/002_seed_demo.sql
-docker exec -i negociolisto-db psql -U negociolisto -d negociolisto_dev < backend/migrations/003_sync_indexes.sql
-```
-
-## 4. Configurar el backend
-
-```bash
+# 3. Migraciones
 cd backend
-cp .env.example .env
-# Editar .env si es necesario (los valores por defecto funcionan con Docker Compose)
-```
+dart pub get
+dart run tool/migrate.dart --seed-demo     # sin --seed-demo: sin datos demo
 
-### Instalar dependencias del backend
+# 4. Solo la primera vez: administrador de plataforma (pide la contraseña)
+dart run tool/platform_admin.dart create --name "Tu nombre" --email tu@correo.com
 
-```bash
-fvm dart pub get
-```
-
-### Iniciar Dart Frog
-
-```bash
-fvm dart pub global activate dart_frog_cli
+# 5. Backend (terminal interactiva; queda en primer plano)
 dart_frog dev
 ```
 
-El servidor estará en `http://localhost:8080`.
+Si tu `backend\.env` es anterior, borra de él `BOOTSTRAP_SUPER_ADMIN` y
+`SUPER_ADMIN_*`: ya no se usan. Rotación y recuperación en
+[backend/README.md](../backend/README.md#administrador-de-plataforma).
 
-### Verificar health check
+Si `dart_frog dev` no funciona en la terminal (necesita una interactiva):
 
-```bash
-curl http://localhost:8080/health
+```powershell
+dart_frog build
+dart build/bin/server.dart    # desde backend\
 ```
 
-## 5. Ejecutar Flutter
+## Comprobar
 
-```bash
-cd ..  # volver a la raíz del proyecto
-fvm flutter pub get
-fvm flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8080
+En otra ventana:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8080/health
+
+# PostgreSQL y backend deben escuchar solo en 127.0.0.1
+Get-NetTCPConnection -State Listen -LocalPort 5432,8080 |
+  Select-Object LocalAddress, LocalPort
 ```
 
-### URLs de API según dispositivo
+`dart run tool/migrate.dart --seed-demo` sirve como prueba de conexión
+autenticada: responde `ya aplicada` para cada migración.
 
-| Dispositivo | URL base |
-|---|---|
-| Android Emulator | `http://10.0.2.2:8080` |
-| iOS Simulator | `http://localhost:8080` |
-| Dispositivo físico (LAN) | `http://<IP_LAN>:8080` |
+## App en el emulador
 
-Para encontrar tu IP LAN:
-- Windows: `ipconfig` → buscar dirección IPv4
-- Mac/Linux: `ifconfig` o `ip addr`
+```powershell
+flutter devices
+flutter run -d emulator-5554 --dart-define=API_BASE_URL=http://10.0.2.2:8080
+```
 
-### Notas sobre HTTP local en Android
+`10.0.2.2` es el loopback del equipo visto desde el emulador. Un teléfono por USB
+puede usar `adb reverse tcp:8080 tcp:8080` y `http://127.0.0.1:8080`. No exponga
+el backend en la red local.
 
-Android bloquea HTTP sin TLS por defecto. El proyecto incluye la configuración de `android:usesCleartextTraffic="true"` para desarrollo. **No usar en producción.**
+El inicio de sesión de la app todavía es local (NLP-003).
 
-## 6. Ejecutar tests
+## Pruebas
 
-```bash
-# Tests de Flutter
-fvm flutter test
+```powershell
+flutter analyze
+flutter test
 
-# Tests del backend
 cd backend
-fvm dart test
+dart analyze
+dart test                 # requiere PostgreSQL en marcha
+dart test --run-skipped   # ejecuta también los defectos conocidos (deben fallar)
 ```
 
-## 7. Reiniciar la base de datos
+Las pruebas de integración crean bases `negociolisto_test_*`, borran solo esas y
+se niegan a ejecutarse si `DATABASE_HOST` no es local.
 
-### Mantener estructura, borrar datos
+## Apagar sin perder datos
 
-```bash
-docker exec -i negociolisto-db psql -U negociolisto -d negociolisto_dev -c "
-  TRUNCATE sync_operations, coupon_redemptions, loyalty_events,
-           coupons, bookings, transactions, customers,
-           refresh_tokens, users, tenants CASCADE;
-"
-# Re-ejecutar seed
-docker exec -i negociolisto-db psql -U negociolisto -d negociolisto_dev < backend/migrations/002_seed_demo.sql
-```
+1. `Ctrl+C` en la ventana del backend.
+2. Detener el contenedor:
 
-### Destruir todo y recrear (⚠️ destructivo)
+   ```powershell
+   podman compose --env-file backend/.env -f compose.yaml -f compose.podman-hostnet.yaml stop
+   ```
 
-```bash
-docker compose down -v  # Elimina el volumen pgdata
-docker compose up -d
-# Re-ejecutar migraciones
-docker exec -i negociolisto-db psql -U negociolisto -d negociolisto_dev < backend/migrations/001_initial_schema.sql
-docker exec -i negociolisto-db psql -U negociolisto -d negociolisto_dev < backend/migrations/002_seed_demo.sql
-docker exec -i negociolisto-db psql -U negociolisto -d negociolisto_dev < backend/migrations/003_sync_indexes.sql
-```
+3. Solo si ningún otro proyecto usa Podman: `podman machine stop`.
+
+**No use `down -v`, `podman volume rm` ni `podman system prune`:** borran datos,
+incluidos los de otros proyectos.
+
+## Problema de red de Podman en este equipo
+
+`podman compose up` sin el archivo adicional falla con
+`netavark: Must provide a valid firewall backend, got iptables`. En la VM,
+`/etc/containers/containers.conf.d/99-firewall.conf` fuerza `iptables`, que
+netavark 2.0 no admite.
+
+`compose.podman-hostnet.yaml` lo evita: usa la red de la VM, escucha solo en
+loopback y exige contraseña (`docker/postgres/pg_hba.conf`). Sin esas reglas,
+la imagen confía en las conexiones locales sin contraseña.
+
+### Plan de corrección (pendiente de autorización; no ejecutado)
+
+1. Anotar qué proyectos usan Podman y detener sus contenedores.
+2. Averiguar quién creó `99-firewall.conf` y por qué.
+3. Exportar la máquina o respaldar los volúmenes.
+4. Renombrar el archivo a `99-firewall.conf.bak` (no borrarlo).
+5. Reiniciar la máquina y probar una red puente con un contenedor temporal.
+6. Recrear este contenedor solo con `compose.yaml`, verificando que los datos
+   siguen.
+7. Si algo falla, restaurar el archivo y reiniciar.
+
+Afecta a todos los proyectos de la máquina, por eso no se hace desde este.

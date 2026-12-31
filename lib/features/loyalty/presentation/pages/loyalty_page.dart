@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:negocio_listo_pro/core/theme/app_theme.dart';
@@ -409,8 +409,8 @@ class _CustomerCard extends StatelessWidget {
                 ),
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sm,
-                    vertical: AppSpacing.xs,
+                    horizontal: 10,
+                    vertical: 5,
                   ),
                   decoration: BoxDecoration(
                     color: tierColor.withValues(alpha: 0.12),
@@ -571,12 +571,10 @@ class _BenefitsLadderCard extends StatelessWidget {
                   size: 18,
                   color: theme.colorScheme.primary,
                 ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(
-                    'Escalafón de Niveles',
-                    style: theme.textTheme.titleMedium,
-                  ),
+                const SizedBox(width: 8),
+                Text(
+                  'Escalafón de Niveles',
+                  style: theme.textTheme.titleMedium,
                 ),
               ],
             ),

@@ -2,17 +2,21 @@ import 'dart:io';
 
 import 'package:dotenv/dotenv.dart';
 
+import 'package:backend/src/config/jwt_secret_policy.dart';
+
 class Env {
   Env._();
 
-  static late final DotEnv _dotenv;
+  static late DotEnv _dotenv;
 
   static void load() {
-    _dotenv = DotEnv(includePlatformEnvironment: true);
+    _dotenv = DotEnv();
     final envFile = File('.env');
     if (envFile.existsSync()) {
       _dotenv.load(['.env']);
     }
+    // Las variables reales del entorno tienen prioridad sobre `.env`.
+    _dotenv.addAll(Platform.environment);
   }
 
   static String get databaseHost => _dotenv['DATABASE_HOST'] ?? 'localhost';
@@ -26,8 +30,16 @@ class Env {
 
   static String get databasePassword => _dotenv['DATABASE_PASSWORD'] ?? '';
 
+  /// Secreto que firma las sesiones de negocio y de plataforma. No tiene valor
+  /// de reserva: lanza [InsecureConfigurationException] si no es aceptable.
   static String get jwtSecret =>
-      _dotenv['JWT_SECRET'] ?? 'dev-secret-change-me';
+      JwtSecretPolicy.validate(_dotenv[JwtSecretPolicy.variable]);
+
+  /// Comprueba lo imprescindible para atender peticiones. Se llama antes de
+  /// abrir el puerto; `tool/migrate.dart` no firma sesiones y no lo necesita.
+  static void validateServerSecurity() {
+    jwtSecret;
+  }
 
   static int get jwtAccessExpiryMinutes =>
       int.parse(_dotenv['JWT_ACCESS_EXPIRY_MINUTES'] ?? '15');
@@ -37,15 +49,12 @@ class Env {
 
   static int get port => int.parse(_dotenv['PORT'] ?? '8080');
 
-  static bool get bootstrapSuperAdmin =>
-      (_dotenv['BOOTSTRAP_SUPER_ADMIN'] ?? 'true').toLowerCase() == 'true';
-
-  static String get superAdminName =>
-      _dotenv['SUPER_ADMIN_NAME'] ?? 'Global Administrator';
-
-  static String get superAdminEmail =>
-      _dotenv['SUPER_ADMIN_EMAIL'] ?? 'admin@admin.com';
-
-  static String? get superAdminPassword =>
-      _dotenv['SUPER_ADMIN_PASSWORD'] ?? 'admin123';
+  /// Variables del alta automática de administradores, ya retirada, que siguen
+  /// definidas. Nada las usa.
+  static List<String> get retiredAdminVariables => const [
+        'BOOTSTRAP_SUPER_ADMIN',
+        'SUPER_ADMIN_NAME',
+        'SUPER_ADMIN_EMAIL',
+        'SUPER_ADMIN_PASSWORD',
+      ].where(_dotenv.isDefined).toList();
 }

@@ -1,0 +1,25 @@
+# Alternativa para Podman en WSL cuando la red puente falla con
+# "netavark: Must provide a valid firewall backend, got iptables".
+# Usa la red de la VM y deja PostgreSQL escuchando solo en su loopback; WSL lo
+# reenvía al loopback de Windows.
+#
+#   podman compose --env-file backend/.env \
+#     -f compose.yaml -f compose.podman-hostnet.yaml up -d
+services:
+  postgres:
+    network_mode: host
+    ports: !reset []
+    volumes:
+      - ./docker/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    command:
+      - postgres
+      - -c
+      - listen_addresses=127.0.0.1
+      - -c
+      - port=${DATABASE_PORT:-5432}
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -p ${DATABASE_PORT:-5432} -U $${POSTGRES_USER} -d $${POSTGRES_DB}

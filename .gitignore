@@ -51,6 +51,7 @@ app.*.map.json
 # Backend
 backend/.env
 backend/.dart_frog/
+backend/build/
 
 # DevTools local settings
 devtools_options.yaml

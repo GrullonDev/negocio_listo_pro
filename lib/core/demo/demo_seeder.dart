@@ -1,5 +1,6 @@
 import 'package:isar_community/isar.dart';
 
+import 'package:negocio_listo_pro/core/demo/demo_mode.dart';
 import 'package:negocio_listo_pro/features/bookings/data/models/booking_model.dart';
 import 'package:negocio_listo_pro/features/bookings/domain/entities/booking_entity.dart';
 import 'package:negocio_listo_pro/features/coupons/data/models/coupon_model.dart';
@@ -15,25 +16,27 @@ import 'package:negocio_listo_pro/features/loyalty/domain/entities/customer_loya
 /// "today" and the dashboard always shows the last 30 days, no matter
 /// when the demo runs.
 ///
-/// Controlled with dart-defines:
-/// * `DEMO_SEED=false` — never seed (production builds).
-/// * `DEMO_RESET=true` — wipe business data and reseed on every launch,
-///   so each rehearsal starts from the same state.
+/// Solo trabaja sobre la base de demostración ([DemoMode.demoDatabaseName]) y
+/// se niega a leer, sembrar o borrar cualquier otra.
 class DemoSeeder {
-  static const _enabled = bool.fromEnvironment('DEMO_SEED', defaultValue: true);
-  static const _reset = bool.fromEnvironment('DEMO_RESET');
-
   final Isar isar;
   final DateTime _now;
 
   DemoSeeder(this.isar, {DateTime? now}) : _now = now ?? DateTime.now();
 
-  Future<void> run() async {
-    if (!_enabled) return;
-    if (_reset) await _clear();
-    if (!await _isEmpty()) return;
-
+  /// Con [reset] borra antes los datos de demostración, para que cada ensayo
+  /// empiece igual.
+  Future<void> run({bool reset = false}) async {
+    if (isar.name != DemoMode.demoDatabaseName) {
+      throw StateError(
+        'DemoSeeder solo admite la base "${DemoMode.demoDatabaseName}"; '
+        'recibió "${isar.name}".',
+      );
+    }
+    if (reset) await _clear();
+    // Dentro de la transacción: dos arranques simultáneos no siembran dos veces.
     await isar.writeTxn(() async {
+      if (!await _isEmpty()) return;
       await isar.transactionModels.putAll(_transactions());
       await isar.bookingModels.putAll(_bookings());
       await isar.customerModels.putAll(_customers());

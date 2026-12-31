@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'package:negocio_listo_pro/app/app.dart';
 import 'package:negocio_listo_pro/core/di/injection_container.dart';

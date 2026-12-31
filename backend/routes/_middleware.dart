@@ -4,24 +4,26 @@ import 'package:dart_frog/dart_frog.dart';
 
 import 'package:backend/src/auth/auth_service.dart';
 import 'package:backend/src/bookings/booking_service.dart';
-import 'package:backend/src/config/env.dart';
 import 'package:backend/src/coupons/coupon_service.dart';
 import 'package:backend/src/customers/customer_service.dart';
 import 'package:backend/src/database/database.dart';
-import 'package:backend/src/platform/bootstrap_service.dart';
 import 'package:backend/src/platform/platform_auth_service.dart';
 import 'package:backend/src/platform/platform_service.dart';
 import 'package:backend/src/transactions/transaction_service.dart';
 
-bool _initialized = false;
+Future<void>? _initialization;
 
-Future<void> _ensureInitialized() async {
-  if (_initialized) return;
-  _initialized = true;
-  Env.load();
-  await Database.init();
-  await const BootstrapService().run();
+/// Comparte una sola inicialización entre peticiones simultáneas y la
+/// reintenta en la siguiente petición si falla (p. ej. base aún apagada).
+Future<void> _ensureInitialized() {
+  return _initialization ??= _initialize().onError((Object error, stack) {
+    _initialization = null;
+    Error.throwWithStackTrace(error, stack);
+  });
 }
+
+/// `main.dart` ya cargó y validó la configuración antes de abrir el puerto.
+Future<void> _initialize() => Database.init();
 
 Handler middleware(Handler handler) {
   return handler

@@ -7,18 +7,24 @@ Guion de 6 minutos para presentar la app a dueños de negocios de servicios (sal
 ## 0. Preparación (10 min antes)
 
 ```bash
-# Ensayo: borra los datos y vuelve a sembrarlos en cada arranque
+# Ensayo: borra los datos de demostración y vuelve a sembrarlos en cada arranque
 fvm flutter run --dart-define=BRAND=salon --dart-define=DEMO_RESET=true
 
-# Demo real: siembra solo si la base está vacía (lo que agregues en vivo se conserva)
-fvm flutter run --dart-define=BRAND=salon
+# Demo real: siembra solo si la base de demostración está vacía (lo que agregues en vivo se conserva)
+fvm flutter run --profile --dart-define=BRAND=salon --dart-define=DEMO_SEED=true
 ```
 
-| Flag         | Valores                                   | Efecto                              |
-| ------------ | ----------------------------------------- | ----------------------------------- |
-| `BRAND`      | `default`, `salon`, `barberia`, `clinica` | Nombre, lema, colores y moneda      |
-| `DEMO_RESET` | `true` / `false` (defecto)                | Borra y vuelve a sembrar al iniciar |
-| `DEMO_SEED`  | `true` (defecto) / `false`                | Pon `false` en builds de producción |
+| Flag         | Valores                                   | Efecto                                                                  |
+| ------------ | ----------------------------------------- | ----------------------------------------------------------------------- |
+| `BRAND`      | `default`, `salon`, `barberia`, `clinica` | Nombre, lema, colores y moneda                                          |
+| `DEMO_SEED`  | `true` / `false` (defecto)                | Abre la base de demostración y la siembra si está vacía                 |
+| `DEMO_RESET` | `true` / `false` (defecto)                | Abre la base de demostración y repone sus datos al iniciar              |
+
+**Los datos de demostración viven en una base aparte (`negocio_demo`).** Sin `DEMO_SEED` ni `DEMO_RESET`, la app abre la base del negocio, que nunca recibe datos de ejemplo ni se borra (las cuentas locales de demostración se siguen creando en ella: NLP-016). Con cualquiera de las dos, la app funciona sin red: ni sincroniza ni entra al panel global. Las compilaciones release ignoran ambas opciones: para una demo instalada usa `--profile`.
+
+`DEMO_RESET` repone movimientos, citas, clientes y cupones; no cierra la sesión de demostración.
+
+Los datos de ejemplo que versiones anteriores sembraron en la base del negocio siguen ahí; no se borran automáticamente.
 
 Checklist:
 
@@ -126,7 +132,7 @@ donpepe|Spa Don Pepe|.donpepe|#2E5E4E
 
 Un test (`test/core/branding/native_brands_test.dart`) avisa si ambas listas no coinciden.
 
-Luego ejecuta `fvm flutter run --dart-define=BRAND=donpepe`. Saca los colores de su Instagram o de su letrero. Llegar con _su_ marca ya puesta cierra ventas.
+Luego ejecuta `fvm flutter run --profile --dart-define=BRAND=donpepe --dart-define=DEMO_SEED=true`. Saca los colores de su Instagram o de su letrero. Llegar con _su_ marca ya puesta cierra ventas.
 
 ---
 

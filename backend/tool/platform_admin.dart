@@ -48,16 +48,13 @@ Future<void> main(List<String> args) async {
     if (creating) PlatformAdminPolicy.validateName(options['--name']);
 
     Env.load();
-    final missing = Env.missingDatabaseTarget;
-    if (missing.isNotEmpty) {
-      stderr.writeln(
-        'Falta ${missing.join(' y ')} en backend/.env o en el entorno. No se '
-        'realizó la operación.',
-      );
+    final problem = Env.databaseTargetProblem;
+    if (problem != null) {
+      stderr.writeln('$problem No se realizó la operación.');
       exitCode = 78; // EX_CONFIG
       return;
     }
-    stdout.writeln('Base: ${Env.databaseName} en ${Env.databaseHost}');
+    stdout.writeln('Base: ${Env.databaseTarget}');
     final password = PlatformAdminPolicy.validatePassword(
       _readPassword(),
       email: email ?? '',

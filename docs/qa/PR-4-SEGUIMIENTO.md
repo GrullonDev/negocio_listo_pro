@@ -6,9 +6,12 @@
 
 ## Alcance
 
-- PostgreSQL usa un volumen externo indicado en `DATABASE_VOLUME`. `tool/database_volume.dart` lo consulta o crea; no borra ni elige entre varios.
+- PostgreSQL usa un volumen externo indicado en `DATABASE_VOLUME`. `tool/database_volume.dart` lo consulta o crea; no borra ni elige entre varios. Si hay volúmenes que no reconoce, los enumera y solo crea con `--confirm-new`.
 - `tool/check_database.dart`, de solo lectura, sustituye a la siembra como prueba de conexión.
-- Las herramientas de `tool/` exigen `DATABASE_HOST` y `DATABASE_NAME`.
+- Las herramientas de `tool/` exigen `DATABASE_HOST`, `DATABASE_PORT` y `DATABASE_NAME`, y muestran el destino.
+- `migrate.dart` informa los errores con el archivo y el código SQLSTATE, sin traza ni texto del servidor.
+- El migrador se detiene sin crear nada si las tablas están en otro esquema de `search_path`. Un archivo rechazado tampoco deja `schema_migrations`.
+- La comparación rechaza además tablas `UNLOGGED`, seguridad por filas, reglas, claves foráneas desactivadas, dominios obligatorios en columnas de más y otra intercalación.
 - El migrador compara el esquema antes de registrar cada archivo y también cuando no hay nada pendiente.
 - Isar fijado en 3.4.1.
 - El título del escalafón de fidelidad vuelve a ajustarse al ancho.
@@ -19,24 +22,28 @@ macOS, Flutter 3.50.0 / Dart 3.14.0, PostgreSQL 16 desechable en contenedor, sol
 
 | Comprobación | Pasan | Fallan | Omitidas |
 |---|---|---|---|
-| Backend | 150 | 0 | 10 |
+| Backend | 174 | 0 | 10 |
 | App | 55 | 0 | 4 |
 
-- 34 pruebas nuevas en el backend y 7 en la app.
+- 58 pruebas nuevas en el backend y 7 en la app.
 - `dart analyze` y `flutter analyze`: sin hallazgos.
 - `build_runner` no cambia el código generado.
-- Protecciones retiradas a propósito, todas detectadas: solo lectura, destino explícito, comparación del esquema, revisión de lo registrado y el ajuste del título (falla con texto x2.0).
-- A mano con Podman, con volúmenes `nlpqa_` creados y borrados para la prueba: ninguno, uno, varios, creación y negativa a crear; motor ausente. `compose config` con y sin `DATABASE_VOLUME`.
+- Protecciones retiradas a propósito, todas detectadas: solo lectura, destino y puerto explícitos, comparación del esquema, revisión de lo registrado, cada comprobación añadida, otro esquema, registro dentro de la transacción, mensajes de error, confirmación del volumen y el ajuste del título (falla con texto x2.0).
+- A mano con Podman, con volúmenes `nlpqa_` creados y borrados para la prueba: ninguno, uno, varios, creación y negativa a crear; volúmenes no reconocidos, con y sin `--confirm-new`; motor ausente. `compose config` con y sin `DATABASE_VOLUME`.
 - `compose up` real con `podman-compose`: una base creada con el `compose.yaml` anterior desde otra carpeta conserva sus 250 filas al indicar su volumen. Sin `DATABASE_VOLUME`, o con un nombre inexistente, no arranca ni crea nada. `down -v` no borra el volumen.
+- Las órdenes de copia (`pg_dump` y `podman cp`) se ejecutaron en macOS contra un contenedor desechable.
 
 ## Límites
 
 - El migrador necesita permiso `CREATE` en la base, también sin nada pendiente.
-- La comparación no revisa disparadores, permisos, propietarios, intercalaciones ni datos. Una restricción o índice único añadido a mano se informa como diferencia.
+- La comparación no revisa disparadores propios, permisos (`GRANT`), propietarios ni datos. Una restricción o índice único añadido a mano se informa como diferencia.
+- De los dominios obligatorios solo se mira el directo, no uno basado en otro.
+- La detección de otro esquema reconoce `schema_migrations`, o `tenants` y `users` juntas: otra aplicación con esas tablas en la misma base bloquea una instalación nueva hasta separarlas.
 - Volver a una versión anterior: ver `backend/README.md`.
 
 ## No comprobado
 
 - Docker, Windows y Linux.
 - La actualización de una instalación real.
+- Las órdenes de copia de seguridad en PowerShell, y `podman volume export`.
 - La app en teléfono o emulador.

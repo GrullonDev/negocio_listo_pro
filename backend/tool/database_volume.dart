@@ -8,8 +8,10 @@ const _usage = '''
 Uso, desde backend/:
 
   dart run tool/database_volume.dart [--engine docker|podman]
-  dart run tool/database_volume.dart --create [nombre] [--engine docker|podman]
+  dart run tool/database_volume.dart --create [nombre] [--confirm-new]
+      [--engine docker|podman]
 
+--confirm-new: crear aunque haya volúmenes que no se reconocen.
 Sin --create solo consulta. Nunca borra, renombra ni copia volúmenes.''';
 
 const _defaultName = 'negocio_listo_pro_pgdata';
@@ -18,6 +20,7 @@ const _engines = ['docker', 'podman'];
 Future<void> main(List<String> args) async {
   String? engine;
   String? createName;
+  var confirmNew = false;
   for (var i = 0; i < args.length; i++) {
     final value = i + 1 < args.length && !args[i + 1].startsWith('-')
         ? args[i + 1]
@@ -28,10 +31,13 @@ Future<void> main(List<String> args) async {
     } else if (args[i] == '--create' && createName == null) {
       createName = value ?? _defaultName;
       if (value != null) i++;
+    } else if (args[i] == '--confirm-new' && !confirmNew) {
+      confirmNew = true;
     } else {
       return _fail(_usage, 64);
     }
   }
+  if (confirmNew && createName == null) return _fail(_usage, 64);
   if (createName != null &&
       !RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_.-]+$').hasMatch(createName)) {
     return _fail('Nombre de volumen no válido.', 64);
@@ -68,6 +74,7 @@ Future<void> main(List<String> args) async {
       engines: engines,
       volumes: volumes,
       createName: createName,
+      confirmNew: confirmNew,
     );
     final create = decision.create;
     if (create != null) {

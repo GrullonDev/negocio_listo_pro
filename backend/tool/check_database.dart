@@ -11,12 +11,9 @@ import 'package:backend/src/database/database_check.dart';
 ///     dart run tool/check_database.dart
 Future<void> main() async {
   Env.load();
-  final missing = Env.missingDatabaseTarget;
-  if (missing.isNotEmpty) {
-    stderr.writeln(
-      'Falta ${missing.join(' y ')} en backend/.env o en el entorno. No se '
-      'conectó.',
-    );
+  final problem = Env.databaseTargetProblem;
+  if (problem != null) {
+    stderr.writeln('$problem No se conectó.');
     exitCode = 78; // EX_CONFIG
     return;
   }
@@ -37,7 +34,9 @@ Future<void> main() async {
     stdout
       ..writeln('Conexión correcta (solo lectura).')
       ..writeln('  PostgreSQL ${status.serverVersion}')
-      ..writeln('  Base: ${status.database} en ${Env.databaseHost}');
+      ..writeln(
+        '  Base: ${status.database} en ${Env.databaseHost}:${Env.databasePort}',
+      );
     if (!status.hasRegistry) {
       stdout.writeln('  No existe schema_migrations: nada registrado todavía.');
     }

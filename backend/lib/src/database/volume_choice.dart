@@ -49,11 +49,13 @@ class VolumeDecision {
 /// Decide sobre [volumes], que son **todos** los volúmenes de cada motor
 /// consultado ([engines]). Nunca elige entre varios candidatos.
 ///
-/// [createName] es `null` para solo consultar.
+/// [createName] es `null` para solo consultar. [confirmNew] permite crear
+/// cuando hay volúmenes pero ninguno se reconoce como del proyecto.
 VolumeDecision decideVolume({
   required List<String> engines,
   required List<VolumeInfo> volumes,
   String? createName,
+  bool confirmNew = false,
 }) {
   final candidates = volumes.where((v) => v.isCandidate).toList();
   final listing = [
@@ -61,6 +63,17 @@ VolumeDecision decideVolume({
       '  ${v.name}  motor: ${v.engine}  creado: '
           '${v.created.isEmpty ? '?' : v.created}  proyecto: '
           '${v.composeProject ?? '(sin etiqueta)'}',
+  ];
+
+  // Solo se llega a usarlos sin candidatos: son todos los que hay.
+  final others = [for (final v in volumes) '  ${v.name}  motor: ${v.engine}'];
+  final unrecognised = [
+    'Ningún volumen se reconoce como de este proyecto, pero hay '
+        '${others.length} más:',
+    ...others,
+    'Uno puede tener sus datos: compruébelo con `podman ps -a` e `inspect` '
+        '(docs/DEVELOPMENT_SETUP.md).',
+    '--create inicia una base VACÍA.',
   ];
 
   if (createName != null) {
@@ -80,6 +93,13 @@ VolumeDecision decideVolume({
         'No se creó nada: indique el motor con --engine docker|podman.',
       ]);
     }
+    if (volumes.isNotEmpty && !confirmNew) {
+      return VolumeDecision(2, [
+        'No se creó nada.',
+        ...unrecognised,
+        'Si es una instalación nueva, añada --confirm-new.',
+      ]);
+    }
     return VolumeDecision(
       0,
       [
@@ -91,6 +111,13 @@ VolumeDecision decideVolume({
   }
 
   if (candidates.isEmpty) {
+    if (volumes.isNotEmpty) {
+      return VolumeDecision(0, [
+        ...unrecognised,
+        'Solo si es una instalación nueva:',
+        '  dart run tool/database_volume.dart --create --confirm-new',
+      ]);
+    }
     return VolumeDecision(0, [
       'No hay volúmenes de PostgreSQL en ${engines.join(' ni en ')}.',
       'Si es una instalación nueva, créelo con:',

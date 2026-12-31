@@ -93,20 +93,27 @@ de convivencia entre dos secretos.
 ## Base de datos y migraciones
 
 `tool/migrate.dart`, `tool/platform_admin.dart` y `tool/check_database.dart`
-exigen `DATABASE_HOST` y `DATABASE_NAME` en `backend/.env` o en el entorno; si
-faltan, terminan con código 78 sin conectar.
+exigen `DATABASE_HOST`, `DATABASE_PORT` y `DATABASE_NAME` en `backend/.env` o en
+el entorno; si faltan o el puerto no es un número, terminan con código 78 sin
+conectar. Muestran el destino sin usuario ni contraseña.
 
 - `dart run tool/check_database.dart`: conexión, versión y estado de cada
   migración. Solo lectura.
-- `dart run tool/migrate.dart`: muestra la base y el equipo de destino y aplica
+- `dart run tool/migrate.dart`: muestra la base, el equipo y el puerto y aplica
   lo pendiente. Antes de registrar un archivo comprueba tablas, columnas,
   restricciones e índices. Si no coinciden, lista las diferencias, termina con
   código 1 y ese archivo no cambia ni registra nada; los anteriores se conservan.
-  Sin nada pendiente también comprueba lo registrado.
+  Sin nada pendiente también comprueba lo registrado. Ante un error de
+  PostgreSQL indica el archivo y el código SQLSTATE, sin el texto del servidor.
+- Si las tablas están en un esquema que no va primero en `search_path`, se
+  detiene sin crear nada: corrija el `search_path` antes de repetir.
 
 Para comprobarlo crea un esquema temporal que siempre revierte: el usuario
-necesita permiso `CREATE` en la base. No revisa disparadores, permisos ni datos.
-Ante una diferencia, haga una copia, corrija el esquema a mano y repita.
+necesita permiso `CREATE` en la base. Comprueba además que las tablas no sean
+`UNLOGGED`, ni tengan seguridad por filas, reglas o claves foráneas
+desactivadas. **No revisa** disparadores propios, permisos (`GRANT`),
+propietarios ni datos. Ante una diferencia, haga una copia, corrija el esquema a
+mano y repita.
 
 El volumen de PostgreSQL se explica en
 [docs/DEVELOPMENT_SETUP.md](../docs/DEVELOPMENT_SETUP.md#volumen-de-postgresql).

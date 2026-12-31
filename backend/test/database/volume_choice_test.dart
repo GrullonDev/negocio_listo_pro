@@ -12,8 +12,14 @@ void main() {
   VolumeDecision decide(
     List<VolumeInfo> volumes, {
     String? create,
+    bool confirm = false,
     List<String> engines = const ['podman'],
-  }) => decideVolume(engines: engines, volumes: volumes, createName: create);
+  }) => decideVolume(
+    engines: engines,
+    volumes: volumes,
+    createName: create,
+    confirmNew: confirm,
+  );
 
   String text(VolumeDecision d) => d.lines.join('\n');
 
@@ -45,12 +51,44 @@ void main() {
     expect(volume('pgdata_copia').isCandidate, isFalse);
   });
 
-  test('sin candidatos: indica --create y no nombra los demás', () {
-    final result = decide([volume('ajeno_datos')]);
+  test('sin volúmenes: lo dice e indica --create', () {
+    final result = decide([]);
     expect(result.exitCode, 0);
     expect(result.create, isNull);
-    expect(text(result), contains('--create'));
-    expect(text(result), isNot(contains('ajeno_datos')));
+    expect(text(result), contains('No hay volúmenes'));
+    expect(text(result), isNot(contains('--confirm-new')));
+    expect(decide([], create: 'nuevo').create, isNotNull);
+  });
+
+  test('sin reconocidos: nombra los demás y avisa de que quedaría vacía', () {
+    final result = decide([volume('ajeno_datos'), volume('otro')]);
+    expect(result.exitCode, 0);
+    expect(result.create, isNull);
+    expect(text(result), isNot(contains('No hay volúmenes')));
+    expect(
+      text(result),
+      allOf(
+        contains('hay 2 más'),
+        contains('ajeno_datos'),
+        contains('VACÍA'),
+        contains('podman ps -a'),
+        contains('--confirm-new'),
+      ),
+    );
+  });
+
+  test('sin reconocidos: crear exige --confirm-new', () {
+    final refused = decide([volume('ajeno_datos')], create: 'nuevo');
+    expect(refused.exitCode, 2);
+    expect(refused.create, isNull);
+    expect(text(refused), contains('ajeno_datos'));
+
+    final created = decide(
+      [volume('ajeno_datos')],
+      create: 'nuevo',
+      confirm: true,
+    );
+    expect(created.create, (engine: 'podman', name: 'nuevo'));
   });
 
   test('uno: da la línea y pide confirmar, con su proyecto', () {
@@ -83,14 +121,10 @@ void main() {
     expect(text(result), contains('--engine'));
   });
 
-  test('crea solo sin candidatos y con el nombre libre', () {
-    final created = decide([volume('ajeno_datos')], create: 'nuevo');
-    expect(created.create, (engine: 'podman', name: 'nuevo'));
-    expect(created.lines, contains('DATABASE_VOLUME=nuevo'));
-
+  test('nunca crea con candidatos, nombre ocupado o dos motores', () {
     for (final refused in [
-      decide([volume('a_pgdata')], create: 'nuevo'),
-      decide([volume('nuevo')], create: 'nuevo'),
+      decide([volume('a_pgdata')], create: 'nuevo', confirm: true),
+      decide([volume('nuevo')], create: 'nuevo', confirm: true),
       decide([], create: 'nuevo', engines: ['docker', 'podman']),
     ]) {
       expect(refused.exitCode, isNot(0));

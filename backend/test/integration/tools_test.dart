@@ -8,6 +8,7 @@ import 'package:backend/src/database/database_check.dart';
 import 'package:backend/src/database/migrator.dart';
 
 import 'support/test_database.dart';
+import 'support/test_server.dart';
 
 /// `tool/check_database.dart` y el destino explícito de las herramientas.
 void main() {
@@ -142,7 +143,11 @@ void main() {
     };
 
     for (final MapEntry(key: name, value: args) in commands.entries) {
-      for (final missing in ['DATABASE_HOST', 'DATABASE_NAME']) {
+      for (final missing in [
+        'DATABASE_HOST',
+        'DATABASE_PORT',
+        'DATABASE_NAME',
+      ]) {
         test('$name se detiene sin $missing', () async {
           final environment = database.environment..remove(missing);
           final before = await snapshot();
@@ -158,12 +163,125 @@ void main() {
       }
     }
 
+    for (final MapEntry(key: name, value: args) in commands.entries) {
+      test('$name rechaza un puerto que no es un número', () async {
+        final result = await tool(name, {
+          ...database.environment,
+          'DATABASE_PORT': 'cinco',
+        }, args);
+
+        expect(result.code, 78, reason: result.output);
+        expect(result.output, contains('DATABASE_PORT'));
+        expect(result.output, isNot(contains('cinco')));
+      });
+    }
+
     test('migrate muestra el destino sin usuario ni contraseña', () async {
       final result = await tool('migrate.dart', database.environment);
 
       final host = database.environment['DATABASE_HOST'];
-      expect(result.output, startsWith('Base: ${database.name} en $host'));
+      final port = database.environment['DATABASE_PORT'];
+      expect(
+        result.output,
+        startsWith('Base: ${database.name} en $host:$port'),
+      );
       expect(result.output.contains(database.password), isFalse);
+    });
+  });
+
+  group('errores de migrate', () {
+    Future<(TestDatabase, Connection)> freshDatabase() async {
+      final other = TestDatabase.reserve();
+      await other.create();
+      addTearDown(other.drop);
+      final connection = await other.connect();
+      addTearDown(connection.close);
+      return (other, connection);
+    }
+
+    /// Mensaje corto: sin traza, sin usuario, contraseña ni texto del servidor.
+    Future<String> fails(
+      Map<String, String> environment, {
+      List<String> without = const [],
+    }) async {
+      final result = await tool('migrate.dart', environment);
+      expect(result.code, 1, reason: result.output);
+      for (final hidden in [
+        '"${environment['DATABASE_USER']}"',
+        environment['DATABASE_PASSWORD']!,
+        'Unhandled',
+        '#0',
+        'does not exist',
+        ...without,
+      ]) {
+        expect(result.output.contains(hidden), isFalse);
+      }
+      return result.output;
+    }
+
+    test('SQL que falla: dice el archivo y el código', () async {
+      final (other, connection) = await freshDatabase();
+      // Tabla anterior sin tenant_id: falla el índice de 001.
+      await connection.execute('CREATE TABLE customers (id UUID PRIMARY KEY)');
+
+      final output = await fails(other.environment, without: ['tenant_id']);
+
+      expect(output, contains('001_initial_schema.sql'));
+      expect(output, contains('SQLSTATE 42703'));
+      expect(output, contains('no cambió ni registró nada'));
+    });
+
+    test('usuario sin permiso CREATE: lo indica', () async {
+      final (other, connection) = await freshDatabase();
+      final role = 'nlp_limitado_${DateTime.now().microsecondsSinceEpoch}';
+      final secret = randomSecret();
+      await connection.execute("CREATE ROLE $role LOGIN PASSWORD '$secret'");
+      addTearDown(() async {
+        await connection.execute('DROP OWNED BY $role');
+        await connection.execute('DROP ROLE $role');
+      });
+      await connection.execute('GRANT CREATE ON SCHEMA public TO $role');
+
+      final output = await fails({
+        ...other.environment,
+        'DATABASE_USER': role,
+        'DATABASE_PASSWORD': secret,
+      });
+
+      expect(output, contains('SQLSTATE 42501'));
+      expect(output, contains('permiso CREATE'));
+      final left = await connection.execute(
+        "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'",
+      );
+      expect(left.first[0], 0);
+    });
+
+    test('contraseña incorrecta', () async {
+      final output = await fails({
+        ...database.environment,
+        'DATABASE_PASSWORD': randomSecret(),
+      });
+
+      expect(output, contains('No se pudo conectar (SQLSTATE 28P01)'));
+    });
+
+    test('servidor que no responde', () async {
+      final output = await fails({
+        ...database.environment,
+        'DATABASE_PORT': '1',
+      });
+
+      expect(output, contains('No se pudo conectar'));
+    });
+
+    test('migración editada después de aplicarse', () async {
+      final (other, connection) = await freshDatabase();
+      await Migrator(directory: migrations).run(connection);
+      await connection.execute("UPDATE schema_migrations SET checksum = 'x'");
+
+      final output = await fails(other.environment);
+
+      expect(output, contains('001_initial_schema.sql cambió'));
     });
   });
 }

@@ -57,7 +57,11 @@ dart run tool/database_volume.dart --create   # solo si no hay ninguno
 cd ..
 ```
 
-Copia la línea `DATABASE_VOLUME=…` que muestre en `backend\.env`. Con Docker y
+Copia la línea `DATABASE_VOLUME=…` que muestre en `backend\.env`, **después de
+confirmar que ese volumen es de este proyecto**: uno equivocado conecta los datos
+de otro. Si hay volúmenes que no reconoce, los enumera y `--create` se niega,
+porque empezaría una base vacía; en una instalación nueva añade `--confirm-new`.
+Con Docker y
 Podman instalados a la vez, indica el motor con `--engine docker` o
 `--engine podman`. La herramienta no borra, renombra ni copia volúmenes.
 
@@ -66,7 +70,19 @@ Podman instalados a la vez, indica el motor con `--engine docker` o
 El volumen anterior se llama según la carpeta desde la que se arrancó
 (`<carpeta>_pgdata`). No uses `--create`: elige el que ya existe.
 
-1. Haz una copia de la base.
+1. Haz una copia de la base, fuera del repositorio (contiene datos reales). Con
+   el contenedor en marcha (`podman start negociolisto-db`):
+
+   ```powershell
+   podman exec negociolisto-db sh -c 'pg_dump -U $POSTGRES_USER -d $POSTGRES_DB -Fc -f /tmp/copia.dump'
+   podman cp negociolisto-db:/tmp/copia.dump "$env:USERPROFILE\negociolisto.dump"
+   podman exec negociolisto-db rm /tmp/copia.dump
+   ```
+
+   No pide contraseña: usa el socket interno del contenedor. Si arrancas en modo
+   host con otro `DATABASE_PORT`, añade `-p <puerto>` a `pg_dump`. Sin
+   contenedor, identifica primero el volumen (paso 2) y expórtalo:
+   `podman volume export <nombre> -o "$env:USERPROFILE\negociolisto.tar"`.
 2. Si el contenedor aún existe, pregúntale qué volumen usa:
 
    ```powershell
@@ -81,8 +97,9 @@ El volumen anterior se llama según la carpeta desde la que se arrancó
    solo el contenedor anterior (`podman rm -f negociolisto-db`, **sin** `-v`).
    Los datos siguen en el volumen.
 
-Si `--create` se niega porque los volúmenes listados son de otros proyectos,
-créalo a mano: `podman volume create negocio_listo_pro_pgdata`.
+Si `--create` se niega porque detecta volúmenes `_pgdata` de otros proyectos,
+créalo a mano (solo en una instalación nueva):
+`podman volume create negocio_listo_pro_pgdata`.
 
 ## Arrancar todo
 
@@ -98,7 +115,7 @@ podman ps --filter name=negociolisto-db    # esperar "(healthy)"
 # 3. Migraciones
 cd backend
 dart pub get
-dart run tool/migrate.dart --seed-demo     # sin --seed-demo: sin datos demo
+dart run tool/migrate.dart
 
 # 4. Solo la primera vez: administrador de plataforma (pide la contraseña)
 dart run tool/platform_admin.dart create --name "Tu nombre" --email tu@correo.com
@@ -106,6 +123,9 @@ dart run tool/platform_admin.dart create --name "Tu nombre" --email tu@correo.co
 # 5. Backend (terminal interactiva; queda en primer plano)
 dart_frog dev
 ```
+
+Solo en una base de desarrollo **nueva** y si quieres datos de ejemplo:
+`dart run tool/migrate.dart --seed-demo`. No lo uses sobre datos reales.
 
 Si tu `backend\.env` es anterior, borra de él `BOOTSTRAP_SUPER_ADMIN` y
 `SUPER_ADMIN_*`: ya no se usan. Rotación y recuperación en

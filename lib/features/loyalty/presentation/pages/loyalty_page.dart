@@ -571,10 +571,12 @@ class _BenefitsLadderCard extends StatelessWidget {
                   size: 18,
                   color: theme.colorScheme.primary,
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  'Escalafón de Niveles',
-                  style: theme.textTheme.titleMedium,
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Text(
+                    'Escalafón de Niveles',
+                    style: theme.textTheme.titleMedium,
+                  ),
                 ),
               ],
             ),

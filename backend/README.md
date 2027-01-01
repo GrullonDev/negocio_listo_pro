@@ -90,6 +90,56 @@ Rotar invalida de inmediato todas las sesiones, de negocio y de plataforma: los
 usuarios deben volver a entrar. No cambia contraseñas ni datos. No hay periodo
 de convivencia entre dos secretos.
 
+## Base de datos y migraciones
+
+`tool/migrate.dart`, `tool/platform_admin.dart` y `tool/check_database.dart`
+exigen `DATABASE_HOST`, `DATABASE_PORT` y `DATABASE_NAME` en `backend/.env` o en
+el entorno; si faltan o el puerto no es un número, terminan con código 78 sin
+conectar. Muestran el destino sin usuario ni contraseña.
+
+- `dart run tool/check_database.dart`: conexión, versión, esquema y estado de
+  cada migración. Solo lectura. Avisa si los datos parecen estar en otro
+  esquema, con la misma regla que `migrate.dart`.
+- `dart run tool/migrate.dart`: muestra la base, el equipo y el puerto y aplica
+  lo pendiente. Antes de registrar un archivo comprueba tablas, columnas,
+  restricciones e índices. Si no coinciden, lista las diferencias, termina con
+  código 1 y ese archivo no cambia ni registra nada; los anteriores se conservan.
+  Sin nada pendiente también comprueba lo registrado. Ante un error de
+  PostgreSQL indica el archivo y el código SQLSTATE, sin el texto del servidor.
+- Si el primer esquema de `search_path` no tiene `tenants` y `users` pero otro
+  sí, o las tiene sin ningún negocio y otro sí los tiene (entre los que el
+  usuario puede leer), se detiene sin cambiar nada: corrija el `search_path`
+  antes de repetir.
+
+Para comprobarlo crea un esquema temporal que siempre revierte: el usuario
+necesita permiso `CREATE` en la base. En las tablas de la app solo admite
+añadidos a mano de estos tipos: columnas que no sean de un dominio ni generadas y
+que admitan `NULL` o tengan valor por defecto o identidad, índices no únicos
+sobre columnas (sin expresiones ni condición) y disparadores desactivados.
+Rechaza además tablas `UNLOGGED` o particionadas, herencia, seguridad por filas,
+reglas y claves foráneas desactivadas.
+
+No detecta un valor por defecto que falle al ejecutarse ni tablas propias con
+claves foráneas hacia las de la app (pueden impedir borrados). **No revisa**
+permisos (`GRANT`), propietarios, publicaciones, el cuerpo de las funciones ni
+los datos. De la base real muestra nombres, tipos y columnas, no expresiones.
+Ante una diferencia, haga una copia, corrija el esquema a mano y repita.
+
+El volumen de PostgreSQL se explica en
+[docs/DEVELOPMENT_SETUP.md](../docs/DEVELOPMENT_SETUP.md#volumen-de-postgresql).
+
+## Volver a una versión anterior
+
+Haga siempre una copia de la base antes.
+
+- El esquema no necesita revertirse.
+- Antes de arrancar un backend anterior, defina `BOOTSTRAP_SUPER_ADMIN=false`:
+  las versiones anteriores crean un administrador por sí solas.
+- Una versión anterior de la app añade datos de ejemplo si el negocio no tiene
+  ningún dato. Los existentes se conservan.
+- Un `compose.yaml` anterior puede usar otro volumen: lo escrito entretanto no se
+  ve allí, pero no se pierde.
+
 ## Administrador de plataforma
 
 Al arrancar, el servidor no crea, reactiva ni modifica administradores, y funciona

@@ -37,12 +37,76 @@ if (-not (Test-Path backend\.env)) {
 }
 ```
 
-La contraseña de PostgreSQL queda fijada al crear el volumen: cambiarla después
-en `.env` no la cambia en la base.
+El usuario, la contraseña y la base de PostgreSQL quedan fijados al crear el
+volumen: cambiarlos después en `.env` no los cambia en la base.
 
 El servidor no arranca sin un `JWT_SECRET` propio de al menos 32 bytes; los que
 genera este script sirven. Requisitos y rotación en
 [backend/README.md](../backend/README.md#secreto-jwt).
+
+## Volumen de PostgreSQL
+
+Compose no crea el volumen ni lo adivina: `DATABASE_VOLUME` en `backend\.env`
+dice cuál usar, y sin ella no arranca. Con la máquina de Podman en marcha:
+
+```powershell
+cd backend
+dart pub get
+dart run tool/database_volume.dart            # solo consulta
+dart run tool/database_volume.dart --create   # solo si no hay ninguno
+cd ..
+```
+
+Copia la línea `DATABASE_VOLUME=…` que muestre en `backend\.env`, **después de
+confirmar que ese volumen es de este proyecto**: uno equivocado conecta los datos
+de otro. Si hay volúmenes que no reconoce, los enumera y `--create` se niega,
+porque empezaría una base vacía; en una instalación nueva añade `--confirm-new`.
+Con Docker y
+Podman instalados a la vez, indica el motor con `--engine docker` o
+`--engine podman`. La herramienta no borra, renombra ni copia volúmenes. Si
+una creación falla o tarda demasiado, el volumen puede haberse creado: repite la
+consulta antes de seguir.
+
+### Instalación que ya tenía datos
+
+El volumen anterior se llama según la carpeta desde la que se arrancó
+(`<carpeta>_pgdata`). No uses `--create`: elige el que ya existe.
+
+1. Haz una copia de la base, fuera del repositorio (contiene datos reales). Con
+   el contenedor en marcha (`podman start negociolisto-db`):
+
+   ```powershell
+   podman exec negociolisto-db sh -c 'pg_dump -U $POSTGRES_USER -d $POSTGRES_DB -Fc -f /tmp/copia.dump'
+   podman cp negociolisto-db:/tmp/copia.dump "$env:USERPROFILE\negociolisto.dump"
+   podman exec negociolisto-db rm /tmp/copia.dump
+   ```
+
+   No pide contraseña: usa el socket interno del contenedor. Si arrancas en modo
+   host con otro `DATABASE_PORT`, añade `-p <puerto>` a `pg_dump`. Sin
+   contenedor, identifica primero el volumen (paso 2) y expórtalo:
+   `podman volume export <nombre> -o "$env:USERPROFILE\negociolisto.tar"`.
+2. Si el contenedor aún existe, pregúntale qué volumen usa:
+
+   ```powershell
+   podman inspect negociolisto-db --format '{{range .Mounts}}{{println .Name}}{{end}}'
+   ```
+
+   Si no existe, ejecuta la herramienta. Si muestra varios, no elijas por la
+   fecha sin comprobarlo: identifica el tuyo antes de seguir.
+3. Añade `DATABASE_VOLUME=<nombre>` a `backend\.env`. Deja el usuario, la
+   contraseña y la base como estaban: el volumen conserva los de su creación.
+4. Si al arrancar avisa de que el nombre `negociolisto-db` ya está en uso, borra
+   solo el contenedor anterior (`podman rm -f negociolisto-db`, **sin** `-v`).
+   Los datos siguen en el volumen.
+
+Si después `migrate.dart` se detiene por diferencias, el archivo que falla no
+cambia nada, pero los anteriores de esa misma ejecución quedan aplicados. Si se
+detiene porque las tablas están en otro esquema, no cambia nada. Ver
+[backend/README.md](../backend/README.md#base-de-datos-y-migraciones).
+
+Si `--create` se niega porque detecta volúmenes `_pgdata` de otros proyectos,
+créalo a mano (solo en una instalación nueva):
+`podman volume create negocio_listo_pro_pgdata`.
 
 ## Arrancar todo
 
@@ -58,7 +122,7 @@ podman ps --filter name=negociolisto-db    # esperar "(healthy)"
 # 3. Migraciones
 cd backend
 dart pub get
-dart run tool/migrate.dart --seed-demo     # sin --seed-demo: sin datos demo
+dart run tool/migrate.dart
 
 # 4. Solo la primera vez: administrador de plataforma (pide la contraseña)
 dart run tool/platform_admin.dart create --name "Tu nombre" --email tu@correo.com
@@ -66,6 +130,9 @@ dart run tool/platform_admin.dart create --name "Tu nombre" --email tu@correo.co
 # 5. Backend (terminal interactiva; queda en primer plano)
 dart_frog dev
 ```
+
+Solo en una base de desarrollo **nueva** y si quieres datos de ejemplo:
+`dart run tool/migrate.dart --seed-demo`. No lo uses sobre datos reales.
 
 Si tu `backend\.env` es anterior, borra de él `BOOTSTRAP_SUPER_ADMIN` y
 `SUPER_ADMIN_*`: ya no se usan. Rotación y recuperación en
@@ -90,8 +157,12 @@ Get-NetTCPConnection -State Listen -LocalPort 5432,8080 |
   Select-Object LocalAddress, LocalPort
 ```
 
-`dart run tool/migrate.dart --seed-demo` sirve como prueba de conexión
-autenticada: responde `ya aplicada` para cada migración.
+Conexión autenticada y estado de las migraciones, desde `backend\`, sin escribir
+nada en la base:
+
+```powershell
+dart run tool/check_database.dart
+```
 
 ## App en el emulador
 

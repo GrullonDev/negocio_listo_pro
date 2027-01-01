@@ -19,6 +19,27 @@ class Env {
     _dotenv.addAll(Platform.environment);
   }
 
+  /// Destino que las herramientas de `tool/` exigen de forma explícita: no usan
+  /// los valores de reserva. Devuelve qué está mal, sin mostrar valores, o
+  /// `null` si se puede conectar.
+  static String? get databaseTargetProblem {
+    final missing = const ['DATABASE_HOST', 'DATABASE_PORT', 'DATABASE_NAME']
+        .where((name) => (_dotenv[name] ?? '').trim().isEmpty)
+        .toList();
+    if (missing.isNotEmpty) {
+      return 'Falta ${missing.join(' y ')} en backend/.env o en el entorno.';
+    }
+    final port = int.tryParse(_dotenv['DATABASE_PORT']!);
+    if (port == null || port < 1 || port > 65535) {
+      return 'DATABASE_PORT no es un número de puerto válido.';
+    }
+    return null;
+  }
+
+  /// Destino para mostrar: sin usuario ni contraseña.
+  static String get databaseTarget =>
+      '$databaseName en $databaseHost:$databasePort';
+
   static String get databaseHost => _dotenv['DATABASE_HOST'] ?? 'localhost';
 
   static int get databasePort => int.parse(_dotenv['DATABASE_PORT'] ?? '5432');

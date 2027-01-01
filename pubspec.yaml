@@ -18,8 +18,9 @@ dependencies:
   dartz: ^0.10.1 # Para Programación Funcional (Either para manejo de errores)
 
   # Almacenamiento Local Offline-First
-  isar_community: ^3.3.2
-  isar_community_flutter_libs: ^3.3.2
+  # Exactas: el código generado (*.g.dart) debe coincidir con la versión.
+  isar_community: 3.4.1
+  isar_community_flutter_libs: 3.4.1
   path_provider: ^2.1.1
   mobile_scanner: ^7.4.2
   permission_handler: ^13.0.2
@@ -35,7 +36,7 @@ dev_dependencies:
     sdk: flutter
 
   flutter_lints: ^3.0.0
-  isar_community_generator: ^3.3.2
+  isar_community_generator: 3.4.1
   build_runner: ^2.4.8
   flutter_launcher_icons: ^0.14.3
 
